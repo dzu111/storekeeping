@@ -19,7 +19,7 @@ export type Kewps8Line = {
 export type Kewps8Person = { name?: string | null; jawatan?: string | null; signature?: string | null };
 
 export type Kewps8Data = {
-  bpsi_no?: string | null; // handwritten by Admin on paper; the box stays empty unless this is set
+  bpsi_no?: string | null; // filled by Admin; the box stays empty unless this is set
   status: 'Pending' | 'Approved' | 'Received' | 'Rejected' | 'Cancelled' | string;
   request_date?: string | null;
   approved_at?: string | null;
@@ -44,7 +44,7 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 const myt = (iso?: string | null): Date | null => {
   if (!iso) return null;
   const t = new Date(iso).getTime();
-  return isNaN(t) ? null : new Date(t + 8 * 3600 * 1000); // read with getUTC* = Malaysia time
+  return isNaN(t) ? null : new Date(t + 8 * 3600 * 1000); // read with getUTC* = Malaysia time (UTC+8)
 };
 
 // 12.08.2026
@@ -63,10 +63,16 @@ const fmtStamp = (iso?: string | null): string => {
 const sigImg = (sig?: string | null): string => {
   if (!sig) return '';
   const src = sig.startsWith('data:image') ? sig : `data:image/png;base64,${sig}`;
-  return `<img class="sig" src="${esc(src)}" />`;
+  return `<img class="sig" alt="Tandatangan" src="${esc(src)}" />`;
 };
 
-function signBlock(label: string, p: Kewps8Person, iso: string | null | undefined, action: string, showSignature: boolean): string {
+function signBlock(
+  label: string,
+  p: Kewps8Person,
+  iso: string | null | undefined,
+  action: string,
+  showSignature: boolean
+): string {
   const stamp = iso
     ? `<div class="stamp"><b>${esc(action)}</b><br />${esc(fmtStamp(iso))}</div>`
     : '';
@@ -110,7 +116,7 @@ export function buildKewps8Html(d: Kewps8Data): string {
 <html lang="ms"><head><meta charset="utf-8" />
 <style>
   @page { size: A4 landscape; margin: 12mm 12mm 10mm 12mm; }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: #000; margin: 0; }
   .top { display: flex; justify-content: space-between; font-size: 9pt; margin-bottom: 10mm; }
   .top .r { font-family: 'Times New Roman', serif; }
@@ -118,7 +124,7 @@ export function buildKewps8Html(d: Kewps8Data): string {
   .ref .no { display: inline-block; margin-top: 1mm; }
   .ref .box { display: inline-block; width: 38mm; height: 13mm; border: 1px solid #000;
               vertical-align: bottom; margin-left: 2mm; padding: 2mm; font-size: 8pt; text-align: center;
-              line-height: 9mm; }
+              line-height: 9mm; white-space: nowrap; overflow: hidden; }
   .title { text-align: center; font-weight: 700; font-size: 8.5pt; margin: -6mm 0 3mm; line-height: 1.25; }
 
   table.form { width: 100%; border-collapse: collapse; table-layout: fixed; }
@@ -140,7 +146,7 @@ export function buildKewps8Html(d: Kewps8Data): string {
   .sign-space { height: 14mm; text-align: left; position: relative; }
   .stamp { font-size: 7.5pt; line-height: 1.35; color: #1f2937; padding-top: 2mm; }
   .sig + .stamp { position: absolute; right: 0; top: 0; text-align: right; padding-top: 0; }
-  .sig { max-height: 13mm; max-width: 60mm; }
+  .sig { max-height: 13mm; max-width: 60mm; object-fit: contain; }
   .dots { border-top: 1px dotted #000; margin-bottom: 2.5mm; width: 85%; }
   table.meta { border-collapse: collapse; width: 100%; }
   table.meta td { border: 0; padding: 0.6mm 0; font-weight: 700; text-transform: uppercase; }

@@ -22,5 +22,17 @@ export default async function KewPS8PrintPage({ params }: { params: Promise<{ id
     redirect('/dashboard');
   }
 
-  return <PrintClient requestId={requestId} data={data} />;
+  // Pull the manual No. BPSI saved by Admin (safe fallback if null)
+  const { data: reqRow } = await supabase
+    .from('requests')
+    .select('bpsi_no')
+    .eq('id', requestId)
+    .maybeSingle();
+
+  const mergedData = {
+    ...data,
+    bpsi_no: reqRow?.bpsi_no ?? data.bpsi_no ?? null,
+  };
+
+  return <PrintClient requestId={requestId} data={mergedData} />;
 }

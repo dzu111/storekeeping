@@ -1,7 +1,7 @@
 'use server'
 
 import { redirect } from 'next/navigation';
-import { createClient } from '../lib/supabase/server'; // Adjust this import if your function is named differently
+import { createClient } from '../lib/supabase/server';
 
 export async function loginOfficer(formData: FormData) {
   const email = formData.get('email') as string;
@@ -19,20 +19,24 @@ export async function loginOfficer(formData: FormData) {
     return { error: 'E-mel atau kata laluan tidak sah.' };
   }
 
-  // Verify the user is an Officer
+  // Verify user role and redirect to the matching dashboard
   if (authData.user) {
     const { data: profile } = await supabase
       .from('users')
-      .select('role') // We will create this column next
+      .select('role')
       .eq('id', authData.user.id)
       .single();
 
-    if (profile?.role === 'Officer' || profile?.role === 'admin') {
+    const role = profile?.role?.trim().toLowerCase();
+
+    if (role === 'admin') {
+      redirect('/admin');
+    } else if (role === 'officer') {
       redirect('/dashboard');
     } else {
       // Kick them out if they are just normal mobile staff
       await supabase.auth.signOut();
-      return { error: 'Akses ditolak. Portal ini hanya untuk Pegawai Pelulus MDR.' };
+      return { error: 'Akses ditolak. Portal ini hanya untuk Pegawai Pelulus dan Admin MDR.' };
     }
   }
   
