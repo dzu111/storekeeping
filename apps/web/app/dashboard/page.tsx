@@ -2,18 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '../../lib/supabase/client';
-import ClockCard from './_components/ClockCard';
-import MiniCalendar from './_components/MiniCalendar';
 import ApprovalClient from './requests/[id]/ApprovalClient';
 import DashboardCharts from './DashboardCharts';
 import ResolveDiscrepancy from './ResolveDiscrepancy';
 
 // ---------------------------------------------------------------------------
-// Style tokens and icons (4-Color Palette: #e7ecef, #274c77, #6096ba, #a3cef1)
+// Style tokens and icons (4-Color Palette: #f5f3ff, #5138a1, #6d55b8, #e9d5ff)
 // ---------------------------------------------------------------------------
-const glassPanel =
-  'rounded-[32px] border border-[#a3cef1]/80 bg-white/80 backdrop-blur-xl shadow-[0_10px_40px_-10px_rgba(39,76,119,0.16)]';
-
 const base = {
   fill: 'none',
   viewBox: '0 0 24 24',
@@ -40,7 +35,7 @@ const IconSetting = () => (
   </svg>
 );
 const IconLogout = () => (
-  <svg className="h-5 w-5" {...base}>
+  <svg className="h-4 w-4" {...base}>
     <path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
   </svg>
 );
@@ -49,9 +44,30 @@ const IconBell = () => (
     <path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
   </svg>
 );
-const IconChevron = () => (
+const IconUser = () => (
+  <svg className="h-4 w-4" {...base}>
+    <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+  </svg>
+);
+const IconMenu = () => (
+  <svg className="h-6 w-6" {...base}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+  </svg>
+);
+const IconClose = () => (
+  <svg className="h-5 w-5" {...base}>
+    <path d="M6 18L18 6M6 6l12 12" />
+  </svg>
+);
+const IconSearch = () => (
+  <svg className="h-4 w-4 text-[#6d55b8]" {...base}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M21 21l-4.35-4.35" />
+  </svg>
+);
+const IconChevron = ({ open }: { open: boolean }) => (
   <svg
-    className="mr-3 h-5 w-5 text-[#6096ba] transition-transform duration-300 group-open:rotate-90"
+    className={`mr-3 h-5 w-5 shrink-0 text-[#6d55b8] transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
     fill="none"
     viewBox="0 0 24 24"
     stroke="currentColor"
@@ -86,7 +102,7 @@ function SignaturePad({
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#274c77';
+    ctx.strokeStyle = '#5138a1';
 
     if (value) {
       const img = new Image();
@@ -174,9 +190,9 @@ function SignaturePad({
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <label className="text-xs font-bold uppercase tracking-wide text-[#274c77]">{label}</label>
+        <label className="text-xs font-bold uppercase tracking-wide text-[#5138a1]">{label}</label>
         <div className="flex items-center gap-2">
-          <label className="cursor-pointer rounded-lg border border-[#6096ba]/60 bg-white px-3 py-1 text-xs font-semibold text-[#274c77] transition hover:bg-[#a3cef1]/25">
+          <label className="cursor-pointer rounded-lg border border-[#6d55b8]/60 bg-white px-3 py-1 text-xs font-semibold text-[#5138a1] transition hover:bg-[#e9d5ff]/25">
             Muat Naik PNG/JPG
             <input type="file" accept="image/png,image/jpeg" onChange={handleUpload} className="hidden" />
           </label>
@@ -190,7 +206,7 @@ function SignaturePad({
         </div>
       </div>
 
-      <div className="relative overflow-hidden rounded-2xl border-2 border-dashed border-[#6096ba]/60 bg-white">
+      <div className="relative overflow-hidden rounded-2xl border-2 border-dashed border-[#6d55b8]/60 bg-white">
         <canvas
           ref={canvasRef}
           width={520}
@@ -205,7 +221,7 @@ function SignaturePad({
           className="h-40 w-full cursor-crosshair touch-none"
         />
         {!value && (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium text-[#6096ba]">
+          <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium text-[#6d55b8]">
             Lukis tandatangan anda di dalam kotak ini atau muat naik imej tandatangan
           </p>
         )}
@@ -230,13 +246,6 @@ function getMytYearString(iso?: string | null): string | null {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return null;
   return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 4);
-}
-
-function getMytDateKey(iso?: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }); // YYYY-MM-DD
 }
 
 const fmtDate = (iso?: string | null) =>
@@ -272,26 +281,20 @@ const STATUS_LABEL: Record<string, string> = {
 
 const STATUS_BADGE_STYLE: Record<string, string> = {
   Pending: 'bg-amber-100 text-amber-800 border-amber-200',
-  Approved: 'bg-[#a3cef1]/45 text-[#274c77] border-[#6096ba]/40',
+  Approved: 'bg-[#e9d5ff]/45 text-[#5138a1] border-[#6d55b8]/40',
   Rejected: 'bg-rose-100 text-rose-800 border-rose-200',
   Received: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  Cancelled: 'bg-[#e7ecef] text-slate-700 border-slate-300',
-};
-
-const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
-  LOGIN: { label: 'Log Masuk', cls: 'bg-emerald-100 text-emerald-800' },
-  LOGOUT: { label: 'Log Keluar', cls: 'bg-[#e7ecef] text-[#274c77]' },
-  VIEW_REQUEST: { label: 'Semak Permohonan', cls: 'bg-[#a3cef1]/50 text-[#274c77]' },
-  UPDATE_PROFILE: { label: 'Kemaskini Profil', cls: 'bg-[#6096ba]/25 text-[#274c77]' },
-  OFFICER_HANDOVER: { label: 'Serah Tugas (KEW.PS-8)', cls: 'bg-amber-100 text-amber-800' },
-  NOTIFICATION: { label: 'Notifikasi', cls: 'bg-[#a3cef1]/35 text-[#274c77]' },
+  Cancelled: 'bg-[#f5f3ff] text-slate-700 border-slate-300',
 };
 
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 export default function SinglePageDashboard() {
-  const currentMytYear = getCurrentMytYear();
+  const [currentMytYear, setCurrentMytYear] = useState<number>(2026);
+  useEffect(() => {
+    setCurrentMytYear(getCurrentMytYear());
+  }, []);
   const [activeMenu, setActiveMenu] = useState<'DASHBOARD' | 'PERMOHONAN' | 'SETTING'>('DASHBOARD');
   const [requests, setRequests] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
@@ -309,6 +312,7 @@ export default function SinglePageDashboard() {
     jawatan: '',
     phone: '',
     department_id: '',
+    notification_email: '',
     signature_data: '',
   });
   const [savingProfile, setSavingProfile] = useState(false);
@@ -326,20 +330,26 @@ export default function SinglePageDashboard() {
   const [savingHandover, setSavingHandover] = useState(false);
   const [handoverMsg, setHandoverMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Activity Logs State
-  const [activityLogs, setActivityLogs] = useState<any[]>([]);
-  const [loadingLogs, setLoadingLogs] = useState(false);
-  const [logFilter, setLogFilter] = useState<'ALL' | 'AUTH' | 'REQUEST' | 'PROFILE'>('ALL');
-  const [logSearch, setLogSearch] = useState('');
-
   // Settings Sub-tab
-  const [settingTab, setSettingTab] = useState<'PROFILE' | 'LOGS' | 'HANDOVER'>('PROFILE');
+  const [settingTab, setSettingTab] = useState<'PROFILE' | 'HANDOVER'>('PROFILE');
 
-  // Permohonan Full List Filter & Search States
-  const [reqViewMode, setReqViewMode] = useState<'FULL_LIST' | 'GROUPED'>('FULL_LIST');
-  const [reqStatusFilter, setReqStatusFilter] = useState<'ALL' | 'Pending' | 'Approved' | 'Received' | 'CLOSED'>('ALL');
+  // Mobile navigation drawer
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Permohonan Filter, Search & Accordion States
   const [reqYearFilter, setReqYearFilter] = useState<string>('ALL');
   const [reqSearch, setReqSearch] = useState('');
+  const [openGroups, setOpenGroups] = useState<{
+    pending: boolean;
+    approved: boolean;
+    received: boolean;
+    closed: boolean;
+  }>({
+    pending: false,
+    approved: false,
+    received: false,
+    closed: false,
+  });
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -376,21 +386,6 @@ export default function SinglePageDashboard() {
     [officerId, officerName]
   );
 
-  const fetchActivityLogs = useCallback(async () => {
-    setLoadingLogs(true);
-    const supabase = createClient();
-    const { data, error } = await supabase
-      .from('officer_activity_logs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(200);
-
-    if (!error && data) {
-      setActivityLogs(data);
-    }
-    setLoadingLogs(false);
-  }, []);
-
   const fetchNotifications = useCallback(async (roleName: string) => {
     const supabase = createClient();
     const normalizedRole = roleName.toLowerCase() === 'admin' ? 'Admin' : 'Officer';
@@ -403,29 +398,55 @@ export default function SinglePageDashboard() {
     if (data) setNotifications(data);
   }, []);
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    setLoadError('');
+  const fetchData = useCallback(async (mode: 'initial' | 'silent' = 'initial') => {
+    if (mode === 'initial') {
+      setLoading(true);
+      setLoadError('');
+    }
     const supabase = createClient();
 
-    // 1. Must be a logged-in, active Officer or Admin
+    // 1. Verify active Officer or Admin session without wiping cookies on transient errors
     const {
       data: { user },
+      error: authError,
     } = await supabase.auth.getUser();
+    if (authError) {
+      if (mode === 'initial') {
+        setLoadError('Ralat sementara menyemak sesi. Sila cuba sebentar lagi.');
+        setLoading(false);
+      }
+      return;
+    }
     if (!user) {
       window.location.href = '/';
       return;
     }
 
-    const { data: me } = await supabase
+    const { data: me, error: meError } = await supabase
       .from('users')
-      .select('id, full_name, jawatan, role, is_active, department_id, staff_no, phone, signature_data')
+      .select('id, full_name, jawatan, role, is_active, department_id, staff_no, phone, notification_email, signature_data')
       .eq('id', user.id)
-      .single();
+      .maybeSingle();
 
-    if (!me || me.is_active === false || !['Officer', 'Admin', 'admin'].includes(me.role ?? '')) {
-      await supabase.auth.signOut();
+    if (meError) {
+      if (mode === 'initial') {
+        setLoadError(`Gagal memuatkan profil pegawai: ${meError.message}`);
+        setLoading(false);
+      }
+      return;
+    }
+
+    const normalizedRole = (me?.role ?? '').trim().toLowerCase();
+    if (!me || me.is_active === false) {
       window.location.href = '/';
+      return;
+    }
+    if (normalizedRole === 'admin') {
+      window.location.href = '/admin';
+      return;
+    }
+    if (normalizedRole !== 'officer') {
+      window.location.href = '/staf';
       return;
     }
 
@@ -439,6 +460,7 @@ export default function SinglePageDashboard() {
       jawatan: me.jawatan ?? '',
       phone: me.phone ?? '',
       department_id: me.department_id ? String(me.department_id) : '',
+      notification_email: me.notification_email ?? '',
       signature_data: me.signature_data ?? '',
     });
 
@@ -483,7 +505,7 @@ export default function SinglePageDashboard() {
         .order('name', { ascending: true }),
     ]);
 
-    await Promise.all([fetchNotifications(me.role ?? 'Officer'), fetchActivityLogs()]);
+    await fetchNotifications(me.role ?? 'Officer');
 
     if (reqRes.error) {
       console.error('requests:', reqRes.error);
@@ -496,44 +518,74 @@ export default function SinglePageDashboard() {
     setLowStockCount(stockRes.count ?? 0);
     setDepartments(deptRes.data ?? []);
     setLoading(false);
-  }, [fetchNotifications, fetchActivityLogs, reqYearFilter]);
+  }, [fetchNotifications, reqYearFilter]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
-  // Close notification box on Escape key
+  // Close notification box or mobile drawer on Escape key
   useEffect(() => {
-    if (!notifOpen) return;
+    if (!notifOpen && !mobileMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setNotifOpen(false);
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setMobileMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [notifOpen]);
+  }, [notifOpen, mobileMenuOpen]);
 
-  // Real-time subscription for instant notifications when user verifies on mobile
+  // Real-time subscription + lightweight polling fallback so Officer receives new requests & notifications live
   useEffect(() => {
     const supabase = createClient();
     const normalizedRole = userRole.toLowerCase() === 'admin' ? 'Admin' : 'Officer';
 
     const channel = supabase
-      .channel('officer-notifications')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
-        const newNotif = payload.new as any;
-        if (newNotif.recipient_role === normalizedRole) {
-          setNotifications((prev) => [newNotif, ...prev]);
-          setLiveToast(newNotif);
-          fetchData();
-          setTimeout(() => setLiveToast(null), 8000);
+      .channel(`officer-live-${normalizedRole.toLowerCase()}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notifications' },
+        (payload) => {
+          const newNotif = payload.new as any;
+          if ((newNotif.recipient_role || '').toLowerCase() === normalizedRole.toLowerCase()) {
+            setNotifications((prev) =>
+              prev.some((n) => n.id === newNotif.id) ? prev : [newNotif, ...prev]
+            );
+            setLiveToast(newNotif);
+            fetchData('silent');
+            setTimeout(() => setLiveToast(null), 8000);
+          }
         }
-      })
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'notifications' },
+        () => {
+          fetchNotifications(normalizedRole);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'requests' },
+        () => {
+          fetchData('silent');
+        }
+      )
       .subscribe();
 
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchData('silent');
+      }
+    }, 20000);
+
     return () => {
+      window.clearInterval(pollId);
       supabase.removeChannel(channel);
     };
-  }, [userRole, fetchData]);
+  }, [userRole, fetchData, fetchNotifications]);
 
   const handleLogout = async () => {
     const supabase = createClient();
@@ -587,13 +639,23 @@ export default function SinglePageDashboard() {
       staff_no: profileForm.staff_no.trim() || null,
       jawatan: profileForm.jawatan.trim() || null,
       phone: profileForm.phone.trim() || null,
+      notification_email: profileForm.notification_email.trim() || null,
       signature_data: profileForm.signature_data || null,
     };
     if (profileForm.department_id) {
       updatePayload.department_id = Number(profileForm.department_id);
     }
 
-    const { error } = await supabase.from('users').update(updatePayload).eq('id', officerId);
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    if (!authUser) {
+      setProfileMsg({ type: 'err', text: 'Sesi tamat. Sila log masuk semula.' });
+      setSavingProfile(false);
+      return;
+    }
+
+    const { error } = await supabase.from('users').update(updatePayload).eq('id', authUser.id);
 
     if (error) {
       setProfileMsg({ type: 'err', text: `Gagal menyimpan profil: ${error.message}` });
@@ -605,7 +667,6 @@ export default function SinglePageDashboard() {
         `Mengemaskini maklumat profil pegawai & tandatangan digital KEW.PS-8 (${updatedName}).`,
         updatedName
       );
-      await fetchActivityLogs();
       setProfileMsg({ type: 'ok', text: 'Profil pegawai dan tandatangan digital KEW.PS-8 berjaya disimpan.' });
     }
     setSavingProfile(false);
@@ -680,7 +741,6 @@ export default function SinglePageDashboard() {
         handover_note: '',
         new_signature_data: '',
       });
-      await fetchActivityLogs();
       setHandoverMsg({
         type: 'ok',
         text: `Serah tugas berjaya! Permohonan yang diluluskan mulai sekarang akan menggunakan nama, jawatan & tandatangan ${incomingOfficer}. Borang lama tidak berubah. Sila tukar kata laluan akaun ini kepada pegawai baharu.`,
@@ -750,7 +810,6 @@ export default function SinglePageDashboard() {
   const approved = requests.filter((r) => r.status === 'Approved');
   const received = requests.filter((r) => r.status === 'Received');
   const discrepancyReqs = requests.filter((r) => r.has_discrepancy && !r.discrepancy_resolved_at);
-  const closedOther = requests.filter((r) => r.status === 'Rejected' || r.status === 'Cancelled');
   const notifCount = notifications.length;
 
   // Dynamic years list from 2026 through current Malaysian year
@@ -766,16 +825,12 @@ export default function SinglePageDashboard() {
     return Array.from(set).sort((a, b) => Number(b) - Number(a));
   }, [requests, currentMytYear]);
 
-  // Filtered requests for the Full List table
-  const filteredRequests = requests.filter((r) => {
-    if (reqStatusFilter === 'Pending' && r.status !== 'Pending') return false;
-    if (reqStatusFilter === 'Approved' && r.status !== 'Approved') return false;
-    if (reqStatusFilter === 'Received' && r.status !== 'Received') return false;
-    if (reqStatusFilter === 'CLOSED' && r.status !== 'Rejected' && r.status !== 'Cancelled') return false;
-    if (reqYearFilter !== 'ALL' && getMytYearString(r.request_date) !== reqYearFilter) return false;
-
-    if (reqSearch.trim()) {
-      const q = reqSearch.toLowerCase();
+  // Search-filtered requests for the Pengurusan Permohonan grouped accordions
+  const searchedRequests = useMemo(() => {
+    const q = reqSearch.trim().toLowerCase();
+    return requests.filter((r) => {
+      if (reqYearFilter !== 'ALL' && getMytYearString(r.request_date) !== reqYearFilter) return false;
+      if (!q) return true;
       const idMatch = `#${r.id}`.includes(q) || String(r.id).includes(q);
       const bpsiMatch = (r.bpsi_no || '').toLowerCase().includes(q);
       const nameMatch = (one(r.requester)?.full_name || '').toLowerCase().includes(q);
@@ -785,39 +840,45 @@ export default function SinglePageDashboard() {
         (one(r.departments)?.department_code || '').toLowerCase().includes(q);
       const remarkMatch = (r.remarks || '').toLowerCase().includes(q);
       return idMatch || bpsiMatch || nameMatch || jawatanMatch || deptMatch || remarkMatch;
-    }
-    return true;
-  });
+    });
+  }, [requests, reqYearFilter, reqSearch]);
 
-  // Filtered activity logs
-  const filteredLogs = activityLogs.filter((log) => {
-    if (logFilter === 'AUTH' && !['LOGIN', 'LOGOUT'].includes(log.action_type)) return false;
-    if (logFilter === 'REQUEST' && !['VIEW_REQUEST', 'APPROVE_REQUEST', 'REJECT_REQUEST'].includes(log.action_type))
-      return false;
-    if (logFilter === 'PROFILE' && !['UPDATE_PROFILE', 'OFFICER_HANDOVER'].includes(log.action_type)) return false;
-
-    if (logSearch.trim()) {
-      const q = logSearch.toLowerCase();
-      return (
-        (log.actor_name || '').toLowerCase().includes(q) ||
-        (log.description || '').toLowerCase().includes(q) ||
-        (log.action_type || '').toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
-
-  const markedDates = Array.from(
-    new Set(pending.map((r) => getMytDateKey(r.request_date)).filter((d): d is string => Boolean(d)))
+  const groupedPending = useMemo(
+    () => searchedRequests.filter((r) => r.status === 'Pending'),
+    [searchedRequests]
+  );
+  const groupedApproved = useMemo(
+    () => searchedRequests.filter((r) => r.status === 'Approved'),
+    [searchedRequests]
+  );
+  const groupedReceived = useMemo(
+    () => searchedRequests.filter((r) => r.status === 'Received'),
+    [searchedRequests]
+  );
+  const groupedClosedOther = useMemo(
+    () => searchedRequests.filter((r) => r.status === 'Rejected' || r.status === 'Cancelled'),
+    [searchedRequests]
   );
 
+  // Auto-expand "Menunggu Semakan" when it has pending items
+  useEffect(() => {
+    setOpenGroups((prev) => ({
+      ...prev,
+      pending: groupedPending.length > 0,
+    }));
+  }, [groupedPending.length]);
+
+  const toggleGroup = (key: 'pending' | 'approved' | 'received' | 'closed') => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const RequestRow = ({ req, label, primary }: { req: any; label: string; primary?: boolean }) => (
-    <div className="flex items-center justify-between rounded-2xl border border-[#a3cef1]/60 bg-white p-4 shadow-sm">
-      <div>
+    <div className="flex flex-col gap-3 rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="font-semibold text-[#274c77]">{one(req.requester)?.full_name || 'Tidak Diketahui'}</p>
+          <p className="truncate font-semibold text-[#5138a1]">{one(req.requester)?.full_name || 'Tidak Diketahui'}</p>
           {req.bpsi_no && (
-            <span className="rounded-md border border-[#a3cef1] bg-[#e7ecef] px-2 py-0.5 font-mono text-[11px] font-bold text-[#274c77]">
+            <span className="rounded-md border border-[#e9d5ff] bg-[#f5f3ff] px-2 py-0.5 font-mono text-[11px] font-bold text-[#5138a1]">
               {req.bpsi_no}
             </span>
           )}
@@ -827,7 +888,7 @@ export default function SinglePageDashboard() {
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <p className="mt-0.5 break-words text-xs text-slate-500">
           #{req.id} · {one(req.departments)?.department_code || one(req.departments)?.name || '-'} ·{' '}
           {fmtDate(req.request_date)}
         </p>
@@ -836,8 +897,8 @@ export default function SinglePageDashboard() {
         onClick={() => openRequestDetails(req)}
         className={
           primary
-            ? 'rounded-xl bg-[#274c77] px-5 py-2.5 text-sm font-bold text-white shadow-md transition-colors hover:bg-[#1e3b5c]'
-            : 'rounded-xl border border-[#6096ba]/60 bg-white px-5 py-2.5 text-sm font-bold text-[#274c77] transition-colors hover:bg-[#a3cef1]/20'
+            ? 'w-full shrink-0 rounded-xl bg-[#5138a1] px-5 py-2.5 text-sm font-bold text-white shadow-md transition-colors hover:bg-[#432b85] sm:w-auto'
+            : 'w-full shrink-0 rounded-xl border border-[#6d55b8]/60 bg-white px-5 py-2.5 text-sm font-bold text-[#5138a1] transition-colors hover:bg-[#e9d5ff]/20 sm:w-auto'
         }
       >
         {label}
@@ -845,66 +906,186 @@ export default function SinglePageDashboard() {
     </div>
   );
 
+  const selectMenu = (id: 'DASHBOARD' | 'PERMOHONAN' | 'SETTING') => {
+    setActiveMenu(id);
+    setSelectedReq(null);
+    setMobileMenuOpen(false);
+  };
+
   return (
-    <>
-      <style>{`
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-      `}</style>
+    <div className="min-h-screen bg-[#f4effc] text-[#1f2937]">
+      {/* Full-screen click-outside backdrop to close Notification Box */}
+      {notifOpen && (
+        <div onClick={() => setNotifOpen(false)} className="fixed inset-0 z-30 bg-transparent" aria-hidden="true" />
+      )}
 
-      <div className="h-screen w-screen overflow-hidden bg-[radial-gradient(ellipse_at_top_left,#ffffff_0%,#e7ecef_42%,#a3cef1_100%)] p-4 lg:p-6">
-        {/* Full-screen click-outside backdrop to close Notification Box */}
-        {notifOpen && (
-          <div onClick={() => setNotifOpen(false)} className="fixed inset-0 z-30 bg-transparent" aria-hidden="true" />
-        )}
-
-        {/* Live Toast Alert when user confirms receipt on mobile */}
-        {liveToast && (
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu navigasi">
           <div
-            onClick={() => handleNotificationClick(liveToast)}
-            className="fixed bottom-6 right-6 z-50 max-w-md cursor-pointer rounded-2xl border border-[#a3cef1] bg-[#274c77] p-4 text-white shadow-2xl transition hover:scale-[1.02]"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-[#a3cef1]">
-                  {liveToast.type === 'discrepancy' ? 'Amaran Perbezaan' : 'Notifikasi Baharu'}
-                </p>
-                <p className="mt-0.5 text-sm font-bold">{liveToast.title}</p>
-                <p className="mt-1 text-xs text-[#e7ecef]">{liveToast.message}</p>
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            aria-hidden="true"
+          />
+          <div className="fixed inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-4">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/logo-mdr.png"
+                  alt="Logo Majlis Daerah Raub"
+                  className="h-9 w-auto shrink-0 object-contain"
+                />
+                <span className="text-sm font-bold leading-tight text-[#5138a1]">
+                  Sistem Stor Majlis Daerah Raub
+                </span>
               </div>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLiveToast(null);
-                }}
-                aria-label="Tutup amaran"
-                className="rounded-lg px-2 py-1 text-xs text-[#a3cef1] hover:bg-white/10 hover:text-white"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Tutup menu"
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-[#5138a1]"
               >
-                ✕
+                <IconClose />
+              </button>
+            </div>
+
+            <nav aria-label="Navigasi mudah alih" className="flex flex-1 flex-col gap-1 p-3">
+              {menuItems.map((item) => {
+                const isActive = activeMenu === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => selectMenu(item.id)}
+                    className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                      isActive
+                        ? 'bg-[#5138a1] text-white shadow-sm'
+                        : 'text-slate-700 hover:bg-[#f5f3ff]/70 hover:text-[#5138a1]'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-white' : 'text-[#6d55b8]'}>{item.icon}</span>
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="border-t border-slate-200 p-4">
+              <div className="mb-3 flex items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f5f3ff] text-[#5138a1]">
+                  <IconUser />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-[#5138a1]">
+                    {officerName || 'Pegawai Stor'}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500">{userRole}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs font-bold text-rose-600 transition hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+              >
+                <IconLogout /> Log Keluar
               </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Top bar */}
-        <div className="mb-4 flex items-center justify-between px-2">
-          <div className="flex items-center gap-3">
-            <p className="text-lg text-[#6096ba]">
-              Stor Pusat <span className="font-bold text-[#274c77]">Sistem Tadbir MDR</span>
-            </p>
-            <span className="rounded-full border border-[#a3cef1] bg-white/85 px-3 py-0.5 text-xs font-bold text-[#274c77] shadow-sm">
-              Tahun {currentMytYear}
-            </span>
+      {/* Live Toast Alert when user confirms receipt on mobile */}
+      {liveToast && (
+        <div
+          onClick={() => handleNotificationClick(liveToast)}
+          className="fixed bottom-6 right-6 z-50 max-w-md cursor-pointer rounded-2xl border border-[#e9d5ff] bg-[#5138a1] p-4 text-white shadow-2xl transition hover:scale-[1.02]"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-[#e9d5ff]">
+                {liveToast.type === 'discrepancy' ? 'Amaran Perbezaan' : 'Notifikasi Baharu'}
+              </p>
+              <p className="mt-0.5 text-sm font-bold">{liveToast.title}</p>
+              <p className="mt-1 text-xs text-[#f5f3ff]">{liveToast.message}</p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLiveToast(null);
+              }}
+              aria-label="Tutup amaran"
+              className="rounded-lg px-2 py-1 text-xs text-[#e9d5ff] hover:bg-white/10 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== STICKY TOP NAVIGATION HEADER (FULL-WIDTH 3-ZONE) ==================== */}
+      <header className="sticky top-0 z-30 w-full border-b border-[#ede9fe] bg-white/95 shadow-xs backdrop-blur-md">
+        <div className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-8 lg:px-10">
+          {/* Zone 1 (Far Left): Mobile hamburger + Official MDR Logo (transparent) + System Title */}
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3 lg:justify-self-start">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Buka menu navigasi"
+              aria-expanded={mobileMenuOpen}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#5138a1] transition hover:bg-slate-100 lg:hidden"
+            >
+              <IconMenu />
+            </button>
+            <button
+              type="button"
+              onClick={() => selectMenu('DASHBOARD')}
+              className="flex min-w-0 items-center gap-2.5 text-left focus:outline-none sm:gap-3"
+            >
+              <img
+                src="/logo-mdr.png"
+                alt="Logo Majlis Daerah Raub"
+                className="h-9 w-auto shrink-0 object-contain sm:h-10"
+              />
+              <span className="truncate text-sm font-bold tracking-tight text-[#5138a1] sm:text-base lg:whitespace-nowrap">
+                Sistem Stor Majlis Daerah Raub
+              </span>
+            </button>
           </div>
 
-          <div className="relative z-40 flex items-center gap-3">
-            {/* Notification Bell */}
+          {/* Zone 2 (Dead Center): Horizontal Navigation Links */}
+          <nav aria-label="Navigasi utama" className="hidden items-center gap-1.5 lg:flex lg:justify-self-center">
+            {menuItems.map((item) => {
+              const isActive = activeMenu === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => selectMenu(item.id)}
+                  className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold whitespace-nowrap transition-all ${
+                    isActive
+                      ? 'bg-[#5138a1] text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-[#f5f3ff]/80 hover:text-[#5138a1]'
+                  }`}
+                >
+                  <span className={isActive ? 'text-white' : 'text-[#6d55b8]'}>{item.icon}</span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3 (Far Right): 1. Notification bell, 2. Profile avatar + Officer name (lg+), 3. Log Keluar (lg+) */}
+          <div className="relative z-40 flex shrink-0 items-center gap-2.5 sm:gap-3 lg:justify-self-end">
+            {/* 1. Notification Bell (always accessible on mobile & desktop) */}
             <button
               type="button"
               onClick={() => setNotifOpen((o) => !o)}
               aria-label="Notifikasi"
-              className="relative flex items-center justify-center rounded-full border border-[#a3cef1] bg-white/80 p-2 text-[#274c77] backdrop-blur transition hover:bg-white"
+              aria-expanded={notifOpen}
+              className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#5138a1] transition hover:border-[#e9d5ff] hover:bg-slate-50"
             >
               <IconBell />
               {notifCount > 0 && (
@@ -916,9 +1097,9 @@ export default function SinglePageDashboard() {
 
             {/* Notification Dropdown */}
             {notifOpen && (
-              <div className="absolute right-0 top-12 z-40 w-96 rounded-3xl border border-[#a3cef1] bg-white/95 p-4 shadow-2xl backdrop-blur-xl">
-                <div className="mb-3 flex items-center justify-between border-b border-[#e7ecef] pb-2.5">
-                  <p className="text-sm font-bold text-[#274c77]">
+              <div className="absolute right-0 top-12 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-2xl backdrop-blur-xl sm:w-96">
+                <div className="mb-3 flex items-center justify-between border-b border-[#f5f3ff] pb-2.5">
+                  <p className="text-sm font-bold text-[#5138a1]">
                     Notifikasi Penerimaan {notifCount > 0 ? `(${notifCount})` : ''}
                   </p>
                   <div className="flex items-center gap-2">
@@ -935,7 +1116,7 @@ export default function SinglePageDashboard() {
                       type="button"
                       onClick={() => setNotifOpen(false)}
                       aria-label="Tutup notifikasi"
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-[#e7ecef] text-xs font-bold text-[#274c77] transition hover:bg-[#a3cef1]/50"
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-[#f5f3ff] text-xs font-bold text-[#5138a1] transition hover:bg-[#e9d5ff]/50"
                     >
                       ✕
                     </button>
@@ -950,17 +1131,17 @@ export default function SinglePageDashboard() {
                       <div
                         key={n.id}
                         onClick={() => handleNotificationClick(n)}
-                        className="group relative cursor-pointer rounded-2xl border border-[#a3cef1] bg-[#a3cef1]/25 p-3 pr-9 text-left transition hover:bg-[#a3cef1]/45"
+                        className="group relative cursor-pointer rounded-2xl border border-[#e9d5ff] bg-[#e9d5ff]/25 p-3 pr-9 text-left transition hover:bg-[#e9d5ff]/45"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
                             className={`text-xs font-bold ${
-                              n.type === 'discrepancy' ? 'text-amber-700' : 'text-[#274c77]'
+                              n.type === 'discrepancy' ? 'text-amber-700' : 'text-[#5138a1]'
                             }`}
                           >
                             {n.title}
                           </span>
-                          <span className="shrink-0 text-[10px] text-[#6096ba]">{fmtDate(n.created_at)}</span>
+                          <span className="shrink-0 text-[10px] text-[#6d55b8]">{fmtDate(n.created_at)}</span>
                         </div>
                         <p className="mt-1 text-xs text-slate-600">{n.message}</p>
 
@@ -969,7 +1150,7 @@ export default function SinglePageDashboard() {
                           onClick={(e) => handleDeleteNotification(e, n.id)}
                           aria-label="Padam notifikasi"
                           title="Padam notifikasi"
-                          className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-[#6096ba] transition hover:bg-rose-100 hover:text-rose-600"
+                          className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-[#6d55b8] transition hover:bg-rose-100 hover:text-rose-600"
                         >
                           ✕
                         </button>
@@ -980,96 +1161,69 @@ export default function SinglePageDashboard() {
               </div>
             )}
 
-            <button
-              onClick={() => fetchData()}
-              className="rounded-full border border-[#a3cef1] bg-white/80 px-4 py-2 text-sm font-medium text-[#274c77] backdrop-blur transition hover:bg-white"
-            >
-              Muat semula
-            </button>
-            <div className="flex items-center gap-2 rounded-full border border-[#a3cef1] bg-white/80 px-4 py-2 text-sm font-medium text-[#274c77] backdrop-blur">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-              {officerName ? `${userRole}: ${officerName}` : 'Log masuk sebagai Pegawai'}
+            {/* 2. Profile Avatar + Officer Name (collapses into mobile drawer on < lg) */}
+            <div className="hidden items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 lg:flex">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#5138a1]/10 text-[#5138a1]">
+                <IconUser />
+              </span>
+              <span
+                title={officerName || 'Pegawai Stor'}
+                className="max-w-[130px] truncate text-xs font-semibold text-[#5138a1] xl:max-w-[180px]"
+              >
+                {officerName || 'Pegawai Stor'}
+              </span>
             </div>
+
+            {/* 3. Log Keluar (collapses into mobile drawer on < lg) */}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="hidden items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-bold whitespace-nowrap text-rose-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 lg:flex"
+            >
+              <IconLogout />
+              <span>Log Keluar</span>
+            </button>
           </div>
         </div>
+      </header>
 
-        <div className="grid h-[calc(100vh-85px)] grid-cols-[280px_1fr] gap-5 lg:grid-cols-[300px_1fr]">
-          {/* ==================== LEFT ==================== */}
-          <div className="no-scrollbar flex h-full flex-col gap-2 overflow-y-auto pb-2 pr-1">
-            <section className={`${glassPanel} flex shrink-0 flex-col gap-1 p-2`}>
-              {menuItems.map((item) => {
-                const isActive = activeMenu === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveMenu(item.id);
-                      setSelectedReq(null);
-                      if (item.id === 'SETTING') fetchActivityLogs();
-                    }}
-                    className={`flex items-center gap-3 rounded-2xl px-4 py-2.5 text-[14px] font-semibold transition-all lg:text-[15px] ${
-                      isActive
-                        ? 'bg-[#274c77] text-white shadow-lg shadow-[#274c77]/20'
-                        : 'text-[#274c77] hover:bg-[#a3cef1]/30'
-                    }`}
-                  >
-                    <span className={isActive ? 'text-white' : 'text-[#6096ba]'}>{item.icon}</span>
-                    {item.label}
-                  </button>
-                );
-              })}
-              <div className="my-1 border-t border-[#a3cef1]/50" />
-              <button
-                onClick={handleLogout}
-                className="flex items-center gap-3 rounded-2xl px-4 py-2.5 text-[14px] font-semibold text-rose-600 transition-all hover:bg-rose-50/70 lg:text-[15px]"
-              >
-                <IconLogout /> Log Keluar
-              </button>
-            </section>
-
-            <div className="shrink-0 origin-top scale-95 transform">
-              <ClockCard />
-            </div>
-            <div className="-mt-3 shrink-0 origin-top scale-95 transform">
-              <MiniCalendar markedDates={markedDates} />
-            </div>
+      {/* ==================== MAIN FULL-WIDTH CONTENT ==================== */}
+      <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {loading ? (
+          <div className="flex min-h-[60vh] animate-pulse items-center justify-center font-semibold text-[#6d55b8]">
+            Menyegerakkan pangkalan data...
           </div>
-
-          {/* ==================== RIGHT ==================== */}
-          <section className={`${glassPanel} relative h-full overflow-y-auto p-6 lg:p-8`}>
-            {loading ? (
-              <div className="flex h-full animate-pulse items-center justify-center font-semibold text-[#6096ba]">
-                Menyegerakkan pangkalan data...
+        ) : (
+          <>
+            {loadError && (
+              <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700">
+                {loadError}
               </div>
-            ) : (
-              <>
-                {loadError && (
-                  <div className="mb-4 rounded-2xl bg-rose-50 p-4 text-sm font-medium text-rose-700">{loadError}</div>
-                )}
+            )}
 
                 {/* ----------------- DASHBOARD ----------------- */}
                 {activeMenu === 'DASHBOARD' && (
                   <div>
                     <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-2xl font-bold text-[#274c77]">Analisis &amp; Prestasi Stor</h2>
+                      <h2 className="text-2xl font-bold text-[#5138a1]">Analisis &amp; Prestasi Stor</h2>
                       {reqYearFilter !== 'ALL' && (
-                        <span className="rounded-full bg-[#274c77] px-3 py-1 text-xs font-bold text-white">
+                        <span className="rounded-full bg-[#5138a1] px-3 py-1 text-xs font-bold text-white">
                           Ditapis: Tahun {reqYearFilter}
                         </span>
                       )}
                     </div>
 
-                    <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-                      <div className="rounded-3xl border border-[#a3cef1]/80 bg-white/90 p-5 shadow-sm">
-                        <p className="mb-1 text-sm font-semibold text-[#6096ba]">Menunggu Semakan</p>
-                        <p className="text-3xl font-extrabold text-[#274c77]">{pending.length}</p>
+                    <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/90 p-5 shadow-sm">
+                        <p className="mb-1 text-sm font-semibold text-[#6d55b8]">Menunggu Semakan</p>
+                        <p className="text-3xl font-extrabold text-[#5138a1]">{pending.length}</p>
                       </div>
-                      <div className="rounded-3xl border border-[#a3cef1]/80 bg-white/90 p-5 shadow-sm">
-                        <p className="mb-1 text-sm font-semibold text-[#6096ba]">Diluluskan (Belum Disahkan)</p>
+                      <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/90 p-5 shadow-sm">
+                        <p className="mb-1 text-sm font-semibold text-[#6d55b8]">Diluluskan (Belum Disahkan)</p>
                         <p className="text-3xl font-extrabold text-amber-500">{approved.length}</p>
                       </div>
-                      <div className="rounded-3xl border border-[#a3cef1]/80 bg-white/90 p-5 shadow-sm">
-                        <p className="mb-1 text-sm font-semibold text-[#6096ba]">Selesai (Diterima)</p>
+                      <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/90 p-5 shadow-sm">
+                        <p className="mb-1 text-sm font-semibold text-[#6d55b8]">Selesai (Diterima)</p>
                         <p className="text-3xl font-extrabold text-emerald-600">{received.length}</p>
                       </div>
                       <div className="rounded-3xl border border-rose-200 bg-rose-50/90 p-5 shadow-sm">
@@ -1090,7 +1244,7 @@ export default function SinglePageDashboard() {
                               className="flex items-center justify-between rounded-2xl bg-white/90 px-4 py-2.5 text-sm"
                             >
                               <div>
-                                <span className="font-bold text-[#274c77]">
+                                <span className="font-bold text-[#5138a1]">
                                   #{d.id} ({one(d.requester)?.full_name})
                                 </span>
                                 <span className="ml-2 text-slate-600">{d.discrepancy_note}</span>
@@ -1114,17 +1268,17 @@ export default function SinglePageDashboard() {
                       <DashboardCharts refreshKey={requests.length} />
                     </div>
 
-                    <div className="rounded-3xl border border-[#a3cef1]/80 bg-white/85 p-6 shadow-sm">
-                      <h3 className="mb-4 text-lg font-bold text-[#274c77]">Item Perlu Perhatian</h3>
+                    <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/85 p-6 shadow-sm">
+                      <h3 className="mb-4 text-lg font-bold text-[#5138a1]">Item Perlu Perhatian</h3>
                       {lowStock.length === 0 ? (
                         <p className="text-sm text-slate-400">Semua baki stok mencukupi.</p>
                       ) : (
-                        <ul className="divide-y divide-[#e7ecef]">
+                        <ul className="divide-y divide-[#f5f3ff]">
                           {lowStock.map((i) => (
                             <li key={i.id} className="flex items-center justify-between py-3">
                               <div>
-                                <p className="text-sm font-semibold text-[#274c77]">{i.name}</p>
-                                <p className="text-xs text-[#6096ba]">
+                                <p className="text-sm font-semibold text-[#5138a1]">{i.name}</p>
+                                <p className="text-xs text-[#6d55b8]">
                                   {i.item_code} · minimum {i.minimum_stock}
                                 </p>
                               </div>
@@ -1143,71 +1297,71 @@ export default function SinglePageDashboard() {
                   </div>
                 )}
 
-                {/* ----------------- PERMOHONAN (FULL LIST + GROUPED VIEW) ----------------- */}
+                {/* ----------------- PERMOHONAN (KUMPULAN STATUS) ----------------- */}
                 {activeMenu === 'PERMOHONAN' && (
                   <div>
                     {selectedReq ? (
                       <div>
                         <button
                           onClick={backToList}
-                          className="mb-6 flex items-center gap-2 text-sm font-semibold text-[#6096ba] transition-colors hover:text-[#274c77]"
+                          className="mb-6 flex items-center gap-2 text-sm font-semibold text-[#6d55b8] transition-colors hover:text-[#5138a1]"
                         >
-                          &larr; Kembali ke senarai penuh permohonan
+                          &larr; Kembali ke senarai permohonan
                         </button>
 
-                        <div className="mb-6 flex flex-wrap items-center gap-6 rounded-3xl border border-[#a3cef1] bg-white/95 p-6 shadow-sm">
+                        <div className="mb-6 grid grid-cols-1 gap-4 rounded-2xl border border-[#ede9fe] bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4 sm:p-6">
                           <div>
-                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">No. Rujukan</p>
-                            <p className="text-lg font-extrabold text-[#274c77]">#{selectedReq.id}</p>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">No. Rujukan</p>
+                            <p className="text-lg font-extrabold text-[#5138a1]">#{selectedReq.id}</p>
                             {selectedReq.bpsi_no && (
-                              <p className="mt-0.5 font-mono text-xs font-bold text-[#6096ba]">
+                              <p className="mt-0.5 font-mono text-xs font-bold text-[#6d55b8]">
                                 {selectedReq.bpsi_no}
                               </p>
                             )}
                           </div>
-                          <div className="border-l border-[#a3cef1] pl-6">
-                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Pemohon</p>
-                            <p className="text-base font-bold text-[#274c77]">{one(selectedReq.requester)?.full_name}</p>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Pemohon</p>
+                            <p className="text-base font-bold text-[#5138a1]">{one(selectedReq.requester)?.full_name}</p>
                             <p className="text-xs text-slate-500">{one(selectedReq.requester)?.jawatan}</p>
                           </div>
-                          <div className="border-l border-[#a3cef1] pl-6">
-                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Jabatan</p>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Jabatan</p>
                             <p className="text-sm font-medium text-slate-700">{one(selectedReq.departments)?.name}</p>
                           </div>
-                          <div className="border-l border-[#a3cef1] pl-6">
-                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Tarikh Mohon</p>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Tarikh Mohon</p>
                             <p className="text-sm font-medium text-slate-700">{fmtDateTime(selectedReq.request_date)}</p>
                           </div>
                           {selectedReq.approved_at && (
-                            <div className="border-l border-[#a3cef1] pl-6">
-                              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Tarikh Lulus</p>
-                              <p className="text-sm font-medium text-[#274c77]">{fmtDateTime(selectedReq.approved_at)}</p>
+                            <div>
+                              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Tarikh Lulus</p>
+                              <p className="text-sm font-medium text-[#5138a1]">{fmtDateTime(selectedReq.approved_at)}</p>
                             </div>
                           )}
                           {selectedReq.received_at && (
-                            <div className="border-l border-[#a3cef1] pl-6">
-                              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Tarikh Terima</p>
+                            <div>
+                              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Tarikh Terima</p>
                               <p className="text-sm font-medium text-emerald-700">{fmtDateTime(selectedReq.received_at)}</p>
                             </div>
                           )}
-                          <div className="border-l border-[#a3cef1] pl-6">
-                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Status</p>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Status</p>
                             <span
-                              className={`rounded-lg border px-3 py-1 text-xs font-bold ${
-                                STATUS_BADGE_STYLE[selectedReq.status] ?? 'bg-[#e7ecef] text-slate-700'
+                              className={`inline-block rounded-lg border px-3 py-1 text-xs font-bold ${
+                                STATUS_BADGE_STYLE[selectedReq.status] ?? 'bg-[#f5f3ff] text-slate-700'
                               }`}
                             >
                               {STATUS_LABEL[selectedReq.status] ?? selectedReq.status}
                             </span>
                           </div>
                           {selectedReq.remarks && (
-                            <div className="w-full border-t border-[#e7ecef] pt-3">
-                              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6096ba]">Catatan Pemohon</p>
+                            <div className="col-span-full border-t border-[#f5f3ff] pt-3">
+                              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6d55b8]">Catatan Pemohon</p>
                               <p className="text-sm text-slate-700">{selectedReq.remarks}</p>
                             </div>
                           )}
                           {selectedReq.has_discrepancy && selectedReq.discrepancy_note && (
-                            <div className="w-full rounded-2xl border border-amber-200 bg-amber-50 p-3">
+                            <div className="col-span-full rounded-2xl border border-amber-200 bg-amber-50 p-3">
                               <p className="mb-1 text-xs font-bold uppercase tracking-wide text-amber-700">
                                 Catatan Perbezaan Penerimaan
                               </p>
@@ -1215,20 +1369,22 @@ export default function SinglePageDashboard() {
                             </div>
                           )}
                           {selectedReq.has_discrepancy && !selectedReq.discrepancy_resolved_at && (
-                            <ResolveDiscrepancy
-                              requestId={selectedReq.id}
-                              onDone={(action) => {
-                                setSelectedReq({
-                                  ...selectedReq,
-                                  discrepancy_resolved_at: new Date().toISOString(),
-                                  discrepancy_resolution: action,
-                                });
-                                fetchData();
-                              }}
-                            />
+                            <div className="col-span-full">
+                              <ResolveDiscrepancy
+                                requestId={selectedReq.id}
+                                onDone={(action) => {
+                                  setSelectedReq({
+                                    ...selectedReq,
+                                    discrepancy_resolved_at: new Date().toISOString(),
+                                    discrepancy_resolution: action,
+                                  });
+                                  fetchData();
+                                }}
+                              />
+                            </div>
                           )}
                           {selectedReq.has_discrepancy && selectedReq.discrepancy_resolved_at && (
-                            <p className="w-full rounded-2xl bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
+                            <p className="col-span-full rounded-2xl bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
                               Perbezaan telah diselesaikan (
                               {selectedReq.discrepancy_resolution === 'RETURN_TO_STOCK' ? 'dipulangkan ke stok' : 'hilang / rosak'}
                               ).
@@ -1241,11 +1397,11 @@ export default function SinglePageDashboard() {
                         )}
 
                         {loadingItems ? (
-                          <p className="animate-pulse py-10 text-center font-semibold text-[#6096ba]">
-                            Menyediakan borang KEW.PS-8...
+                          <p className="animate-pulse py-10 text-center font-semibold text-[#6d55b8]">
+                            Memuatkan butiran permohonan...
                           </p>
                         ) : (
-                          <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+                          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
                             <ApprovalClient
                               key={selectedReq.id}
                               requestId={selectedReq.id}
@@ -1258,20 +1414,36 @@ export default function SinglePageDashboard() {
                       </div>
                     ) : (
                       <>
-                        <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+                        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                           <div>
-                            <h2 className="text-2xl font-bold text-[#274c77]">Senarai Penuh Permohonan</h2>
+                            <h2 className="text-2xl font-bold text-[#5138a1]">Pengurusan Permohonan</h2>
                             <p className="text-xs text-slate-600">
-                              Paparan menyeluruh semua permohonan KEW.PS-8, status kelulusan, dan pengesahan penerimaan.
+                              Senarai permohonan stok mengikut kumpulan status kelulusan dan pengesahan penerimaan.
                             </p>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
+                            {/* Compact Search Bar */}
+                            <div className="relative w-full sm:w-72">
+                              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
+                                <IconSearch />
+                              </span>
+                              <input
+                                type="search"
+                                value={reqSearch}
+                                onChange={(e) => setReqSearch(e.target.value)}
+                                placeholder="Cari ID, No. BPSI, pemohon, jabatan..."
+                                aria-label="Cari permohonan"
+                                className="w-full rounded-2xl border border-[#e9d5ff] bg-white py-2 pl-9 pr-3.5 text-xs font-medium text-[#5138a1] shadow-xs outline-none transition focus:border-[#6d55b8] focus:ring-2 focus:ring-[#e9d5ff]/40"
+                              />
+                            </div>
+
                             {/* Multi-year selector */}
                             <select
                               value={reqYearFilter}
                               onChange={(e) => setReqYearFilter(e.target.value)}
-                              className="rounded-2xl border border-[#6096ba] bg-white px-3.5 py-2 text-xs font-bold text-[#274c77] shadow-sm focus:outline-none"
+                              aria-label="Tapis mengikut tahun"
+                              className="w-full rounded-2xl border border-[#6d55b8] bg-white px-3.5 py-2 text-xs font-bold text-[#5138a1] shadow-xs focus:outline-none focus:ring-2 focus:ring-[#e9d5ff]/40 sm:w-auto"
                             >
                               <option value="ALL">Tahun: Semua</option>
                               {availableYears.map((yr) => (
@@ -1280,299 +1452,166 @@ export default function SinglePageDashboard() {
                                 </option>
                               ))}
                             </select>
-
-                            {/* View Switcher */}
-                            <div className="flex rounded-2xl border border-[#a3cef1] bg-white/85 p-1 shadow-sm">
-                              <button
-                                type="button"
-                                onClick={() => setReqViewMode('FULL_LIST')}
-                                className={`rounded-xl px-4 py-1.5 text-xs font-bold transition ${
-                                  reqViewMode === 'FULL_LIST'
-                                    ? 'bg-[#274c77] text-white shadow'
-                                    : 'text-[#274c77] hover:bg-[#a3cef1]/25'
-                                }`}
-                              >
-                                Senarai Penuh ({requests.length})
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setReqViewMode('GROUPED')}
-                                className={`rounded-xl px-4 py-1.5 text-xs font-bold transition ${
-                                  reqViewMode === 'GROUPED'
-                                    ? 'bg-[#274c77] text-white shadow'
-                                    : 'text-[#274c77] hover:bg-[#a3cef1]/25'
-                                }`}
-                              >
-                                Kumpulan Status
-                              </button>
-                            </div>
                           </div>
                         </div>
 
-                        {reqViewMode === 'FULL_LIST' ? (
-                          <div className="rounded-3xl border border-[#a3cef1] bg-white/95 p-5 shadow-sm">
-                            {/* Search & Status Filter Pills */}
-                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                              <div className="flex flex-wrap gap-1.5">
-                                {[
-                                  { id: 'ALL', label: `Semua (${requests.length})` },
-                                  { id: 'Pending', label: `Menunggu (${pending.length})` },
-                                  { id: 'Approved', label: `Diluluskan (${approved.length})` },
-                                  { id: 'Received', label: `Telah Diterima (${received.length})` },
-                                  { id: 'CLOSED', label: `Ditolak/Batal (${closedOther.length})` },
-                                ].map((tab) => (
-                                  <button
-                                    key={tab.id}
-                                    type="button"
-                                    onClick={() => setReqStatusFilter(tab.id as any)}
-                                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                                      reqStatusFilter === tab.id
-                                        ? 'bg-[#274c77] text-white'
-                                        : 'bg-[#e7ecef] text-[#274c77] hover:bg-[#a3cef1]/40'
-                                    }`}
-                                  >
-                                    {tab.label}
-                                  </button>
-                                ))}
-                              </div>
-
-                              <input
-                                type="text"
-                                value={reqSearch}
-                                onChange={(e) => setReqSearch(e.target.value)}
-                                placeholder="Cari ID, No. BPSI, pemohon, jabatan..."
-                                className="w-full rounded-xl border border-[#a3cef1] bg-white px-3.5 py-2 text-xs text-[#274c77] outline-none focus:border-[#6096ba] sm:w-64"
-                              />
-                            </div>
-
-                            {/* Full Information Table */}
-                            <div className="overflow-x-auto rounded-2xl border border-[#a3cef1]/70 bg-white">
-                              <table className="w-full border-collapse text-left text-xs">
-                                <thead>
-                                  <tr className="border-b border-[#a3cef1]/70 bg-[#e7ecef]/70 text-[11px] font-bold uppercase tracking-wider text-[#274c77]">
-                                    <th className="px-4 py-3">ID &amp; No. BPSI</th>
-                                    <th className="px-4 py-3">Tarikh &amp; Masa Mohon</th>
-                                    <th className="px-4 py-3">Pemohon &amp; Jawatan</th>
-                                    <th className="px-4 py-3">Jabatan</th>
-                                    <th className="px-4 py-3">Status &amp; Pengesahan</th>
-                                    <th className="px-4 py-3">Catatan</th>
-                                    <th className="px-4 py-3 text-right">Tindakan</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[#e7ecef]">
-                                  {filteredRequests.length === 0 ? (
-                                    <tr>
-                                      <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-400">
-                                        Tiada permohonan sepadan dengan carian atau penapis dipilih.
-                                      </td>
-                                    </tr>
-                                  ) : (
-                                    filteredRequests.map((req) => (
-                                      <tr key={req.id} className="transition hover:bg-[#a3cef1]/15">
-                                        <td className="px-4 py-3.5">
-                                          <p className="font-extrabold text-[#274c77]">#{req.id}</p>
-                                          {req.bpsi_no && (
-                                            <p className="mt-0.5 font-mono text-[10px] font-bold text-[#6096ba]">
-                                              {req.bpsi_no}
-                                            </p>
-                                          )}
-                                        </td>
-                                        <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">
-                                          {fmtDateTime(req.request_date)}
-                                        </td>
-                                        <td className="px-4 py-3.5">
-                                          <p className="font-bold text-[#274c77]">
-                                            {one(req.requester)?.full_name || 'Tidak Diketahui'}
-                                          </p>
-                                          <p className="text-[11px] text-slate-500">
-                                            {one(req.requester)?.jawatan || '-'}
-                                          </p>
-                                        </td>
-                                        <td className="px-4 py-3.5">
-                                          <span className="font-semibold text-[#6096ba]">
-                                            {one(req.departments)?.department_code || '-'}
-                                          </span>
-                                          <p className="max-w-[180px] truncate text-[11px] text-slate-500">
-                                            {one(req.departments)?.name || '-'}
-                                          </p>
-                                        </td>
-                                        <td className="px-4 py-3.5">
-                                          <div className="flex flex-col items-start gap-1">
-                                            <span
-                                              className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-bold ${
-                                                STATUS_BADGE_STYLE[req.status] ?? 'bg-[#e7ecef] text-slate-700'
-                                              }`}
-                                            >
-                                              {STATUS_LABEL[req.status] ?? req.status}
-                                            </span>
-                                            {req.received_at && (
-                                              <span className="text-[10px] text-emerald-700">
-                                                Sah terima: {fmtDate(req.received_at)}
-                                              </span>
-                                            )}
-                                            {req.has_discrepancy && (
-                                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                                                Perbezaan Kuantiti
-                                              </span>
-                                            )}
-                                          </div>
-                                        </td>
-                                        <td className="max-w-[200px] px-4 py-3.5 text-slate-600">
-                                          <p className="line-clamp-2">
-                                            {req.discrepancy_note || req.remarks || <span className="text-slate-300">-</span>}
-                                          </p>
-                                        </td>
-                                        <td className="px-4 py-3.5 text-right">
-                                          <button
-                                            onClick={() => openRequestDetails(req)}
-                                            className={
-                                              req.status === 'Pending'
-                                                ? 'rounded-xl bg-[#274c77] px-4 py-2 text-xs font-bold text-white shadow transition hover:bg-[#1e3b5c]'
-                                                : 'rounded-xl border border-[#6096ba]/60 bg-white px-4 py-2 text-xs font-bold text-[#274c77] transition hover:bg-[#a3cef1]/25'
-                                            }
-                                          >
-                                            {req.status === 'Pending' ? 'Semak' : 'Lihat Penuh'}
-                                          </button>
-                                        </td>
-                                      </tr>
-                                    ))
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <details
-                              open
-                              className="group mb-4 rounded-3xl border border-[#a3cef1]/80 bg-white/80 p-4 shadow-sm transition-all open:bg-white/95"
+                        <div className="space-y-4">
+                          {/* 1. Menunggu Semakan (auto-expanded when pending items exist) */}
+                          <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/95 p-4 shadow-sm">
+                            <button
+                              type="button"
+                              aria-expanded={openGroups.pending}
+                              onClick={() => toggleGroup('pending')}
+                              className="flex w-full items-center text-left font-bold text-[#5138a1] outline-none"
                             >
-                              <summary className="flex cursor-pointer list-none items-center font-bold text-[#274c77] outline-none [&::-webkit-details-marker]:hidden">
-                                <IconChevron />
-                                <span className="mr-3 text-[17px]">Menunggu Semakan</span>
-                                <span className="rounded-lg bg-rose-100 px-2.5 py-0.5 text-sm font-bold text-rose-700">
-                                  {pending.length}
-                                </span>
-                              </summary>
+                              <IconChevron open={openGroups.pending} />
+                              <span className="mr-3 text-[17px]">Menunggu Semakan</span>
+                              <span className="rounded-lg bg-rose-100 px-2.5 py-0.5 text-sm font-bold text-rose-700">
+                                {groupedPending.length}
+                              </span>
+                            </button>
+                            {openGroups.pending && (
                               <div className="mt-4 space-y-3 pl-2">
-                                {[...pending].reverse().map((req) => (
+                                {[...groupedPending].reverse().map((req) => (
                                   <RequestRow key={req.id} req={req} label="Semak" primary />
                                 ))}
-                                {pending.length === 0 && (
+                                {groupedPending.length === 0 && (
                                   <p className="ml-7 py-2 text-sm italic text-slate-500">
-                                    Tiada permohonan baru menunggu kelulusan.
+                                    {reqSearch.trim()
+                                      ? 'Tiada permohonan menunggu semakan yang sepadan dengan carian.'
+                                      : 'Tiada permohonan baru menunggu kelulusan.'}
                                   </p>
                                 )}
                               </div>
-                            </details>
+                            )}
+                          </div>
 
-                            <details className="group mb-4 rounded-3xl border border-[#a3cef1]/80 bg-white/80 p-4 shadow-sm transition-all open:bg-white/95">
-                              <summary className="flex cursor-pointer list-none items-center font-bold text-[#274c77] outline-none [&::-webkit-details-marker]:hidden">
-                                <IconChevron />
-                                <span className="mr-3 text-[17px]">Telah Diluluskan (Belum Disahkan Penerimaan)</span>
-                                <span className="rounded-lg bg-amber-100 px-2.5 py-0.5 text-sm font-bold text-amber-700">
-                                  {approved.length}
-                                </span>
-                              </summary>
+                          {/* 2. Telah Diluluskan (Belum Disahkan Penerimaan) */}
+                          <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/95 p-4 shadow-sm">
+                            <button
+                              type="button"
+                              aria-expanded={openGroups.approved}
+                              onClick={() => toggleGroup('approved')}
+                              className="flex w-full items-center text-left font-bold text-[#5138a1] outline-none"
+                            >
+                              <IconChevron open={openGroups.approved} />
+                              <span className="mr-3 text-[17px]">Telah Diluluskan (Belum Disahkan Penerimaan)</span>
+                              <span className="rounded-lg bg-amber-100 px-2.5 py-0.5 text-sm font-bold text-amber-700">
+                                {groupedApproved.length}
+                              </span>
+                            </button>
+                            {openGroups.approved && (
                               <div className="mt-4 space-y-3 pl-2">
-                                {approved.map((req) => (
+                                {groupedApproved.map((req) => (
                                   <RequestRow key={req.id} req={req} label="Lihat" />
                                 ))}
-                                {approved.length === 0 && (
+                                {groupedApproved.length === 0 && (
                                   <p className="ml-7 py-2 text-sm italic text-slate-500">
-                                    Tiada permohonan menunggu pengesahan penerimaan.
+                                    {reqSearch.trim()
+                                      ? 'Tiada permohonan diluluskan yang sepadan dengan carian.'
+                                      : 'Tiada permohonan menunggu pengesahan penerimaan.'}
                                   </p>
                                 )}
                               </div>
-                            </details>
+                            )}
+                          </div>
 
-                            <details className="group mb-4 rounded-3xl border border-[#a3cef1]/80 bg-white/80 p-4 shadow-sm transition-all open:bg-white/95">
-                              <summary className="flex cursor-pointer list-none items-center font-bold text-[#274c77] outline-none [&::-webkit-details-marker]:hidden">
-                                <IconChevron />
-                                <span className="mr-3 text-[17px]">Selesai (Telah Diterima)</span>
-                                <span className="rounded-lg bg-emerald-100 px-2.5 py-0.5 text-sm font-bold text-emerald-700">
-                                  {received.length}
-                                </span>
-                              </summary>
+                          {/* 3. Selesai (Telah Diterima) */}
+                          <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/95 p-4 shadow-sm">
+                            <button
+                              type="button"
+                              aria-expanded={openGroups.received}
+                              onClick={() => toggleGroup('received')}
+                              className="flex w-full items-center text-left font-bold text-[#5138a1] outline-none"
+                            >
+                              <IconChevron open={openGroups.received} />
+                              <span className="mr-3 text-[17px]">Selesai (Telah Diterima)</span>
+                              <span className="rounded-lg bg-emerald-100 px-2.5 py-0.5 text-sm font-bold text-emerald-700">
+                                {groupedReceived.length}
+                              </span>
+                            </button>
+                            {openGroups.received && (
                               <div className="mt-4 space-y-3 pl-2">
-                                {received.map((req) => (
+                                {groupedReceived.map((req) => (
                                   <RequestRow key={req.id} req={req} label="Lihat" />
                                 ))}
-                                {received.length === 0 && (
-                                  <p className="ml-7 py-2 text-sm italic text-slate-500">Belum ada permohonan selesai.</p>
+                                {groupedReceived.length === 0 && (
+                                  <p className="ml-7 py-2 text-sm italic text-slate-500">
+                                    {reqSearch.trim()
+                                      ? 'Tiada permohonan selesai yang sepadan dengan carian.'
+                                      : 'Belum ada permohonan selesai.'}
+                                  </p>
                                 )}
                               </div>
-                            </details>
+                            )}
+                          </div>
 
-                            <details className="group mb-4 rounded-3xl border border-[#a3cef1]/80 bg-white/80 p-4 shadow-sm transition-all open:bg-white/95">
-                              <summary className="flex cursor-pointer list-none items-center font-bold text-[#274c77] outline-none [&::-webkit-details-marker]:hidden">
-                                <IconChevron />
-                                <span className="mr-3 text-[17px]">Ditolak / Dibatalkan</span>
-                                <span className="rounded-lg bg-[#e7ecef] px-2.5 py-0.5 text-sm font-bold text-[#274c77]">
-                                  {closedOther.length}
-                                </span>
-                              </summary>
+                          {/* 4. Ditolak / Dibatalkan */}
+                          <div className="rounded-3xl border border-[#e9d5ff]/80 bg-white/95 p-4 shadow-sm">
+                            <button
+                              type="button"
+                              aria-expanded={openGroups.closed}
+                              onClick={() => toggleGroup('closed')}
+                              className="flex w-full items-center text-left font-bold text-[#5138a1] outline-none"
+                            >
+                              <IconChevron open={openGroups.closed} />
+                              <span className="mr-3 text-[17px]">Ditolak / Dibatalkan</span>
+                              <span className="rounded-lg bg-[#f5f3ff] px-2.5 py-0.5 text-sm font-bold text-[#5138a1]">
+                                {groupedClosedOther.length}
+                              </span>
+                            </button>
+                            {openGroups.closed && (
                               <div className="mt-4 space-y-3 pl-2">
-                                {closedOther.map((req) => (
+                                {groupedClosedOther.map((req) => (
                                   <RequestRow key={req.id} req={req} label="Lihat" />
                                 ))}
-                                {closedOther.length === 0 && (
-                                  <p className="ml-7 py-2 text-sm italic text-slate-500">Tiada rekod.</p>
+                                {groupedClosedOther.length === 0 && (
+                                  <p className="ml-7 py-2 text-sm italic text-slate-500">
+                                    {reqSearch.trim()
+                                      ? 'Tiada rekod ditolak/dibatalkan yang sepadan dengan carian.'
+                                      : 'Tiada rekod.'}
+                                  </p>
                                 )}
                               </div>
-                            </details>
-                          </>
-                        )}
+                            )}
+                          </div>
+                        </div>
                       </>
                     )}
                   </div>
                 )}
 
-                {/* ----------------- SETTING (PROFILE, ACTIVITY LOGS, HANDOVER) ----------------- */}
+                {/* ----------------- SETTING (PROFILE & HANDOVER) ----------------- */}
                 {activeMenu === 'SETTING' && (
                   <div>
                     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
                       <div>
-                        <h2 className="text-2xl font-bold text-[#274c77]">Tetapan Sistem &amp; Pegawai Stor</h2>
+                        <h2 className="text-2xl font-bold text-[#5138a1]">Tetapan Sistem &amp; Pegawai Stor</h2>
                         <p className="text-xs text-slate-600">
-                          Urus profil pegawai pelulus, tandatangan rasmi KEW.PS-8, log aktiviti, dan serah tugas.
+                          Urus profil pegawai pelulus, tandatangan rasmi KEW.PS-8, dan serah tugas.
                         </p>
                       </div>
 
                       {/* Sub-navigation Tabs */}
-                      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[#a3cef1] bg-white/90 p-1.5 shadow-sm">
+                      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[#e9d5ff] bg-white/90 p-1.5 shadow-sm">
                         <button
                           type="button"
                           onClick={() => setSettingTab('PROFILE')}
                           className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
                             settingTab === 'PROFILE'
-                              ? 'bg-[#274c77] text-white shadow'
-                              : 'text-[#274c77] hover:bg-[#a3cef1]/25'
+                              ? 'bg-[#5138a1] text-white shadow'
+                              : 'text-[#5138a1] hover:bg-[#e9d5ff]/25'
                           }`}
                         >
                           Profil Pegawai &amp; Tandatangan
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setSettingTab('LOGS');
-                            fetchActivityLogs();
-                          }}
-                          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
-                            settingTab === 'LOGS'
-                              ? 'bg-[#274c77] text-white shadow'
-                              : 'text-[#274c77] hover:bg-[#a3cef1]/25'
-                          }`}
-                        >
-                          Log Aktiviti ({activityLogs.length})
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => setSettingTab('HANDOVER')}
                           className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
                             settingTab === 'HANDOVER'
-                              ? 'bg-[#274c77] text-white shadow'
-                              : 'text-[#274c77] hover:bg-[#a3cef1]/25'
+                              ? 'bg-[#5138a1] text-white shadow'
+                              : 'text-[#5138a1] hover:bg-[#e9d5ff]/25'
                           }`}
                         >
                           Serah Tugas Pegawai
@@ -1584,15 +1623,15 @@ export default function SinglePageDashboard() {
                     {settingTab === 'PROFILE' && (
                       <form
                         onSubmit={handleSaveProfile}
-                        className="rounded-3xl border border-[#a3cef1] bg-white/95 p-6 shadow-sm"
+                        className="rounded-2xl border border-[#ede9fe] bg-white p-6 shadow-sm"
                       >
-                        <h3 className="mb-4 text-lg font-bold text-[#274c77]">Maklumat Profil Pegawai Pelulus</h3>
+                        <h3 className="mb-4 text-lg font-bold text-[#5138a1]">Maklumat Profil Pegawai Pelulus</h3>
 
                         {profileMsg && (
                           <div
                             className={`mb-5 rounded-2xl p-3.5 text-xs font-bold ${
                               profileMsg.type === 'ok'
-                                ? 'border border-[#6096ba] bg-[#a3cef1]/30 text-[#274c77]'
+                                ? 'border border-[#6d55b8] bg-[#e9d5ff]/30 text-[#5138a1]'
                                 : 'border border-rose-200 bg-rose-50 text-rose-700'
                             }`}
                           >
@@ -1600,9 +1639,9 @@ export default function SinglePageDashboard() {
                           </div>
                         )}
 
-                        <div className="grid gap-4 md:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                           <div>
-                            <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                               Nama Penuh Pegawai *
                             </label>
                             <input
@@ -1610,12 +1649,12 @@ export default function SinglePageDashboard() {
                               required
                               value={profileForm.full_name}
                               onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })}
-                              className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                             />
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                               No. Pekerja / No. Kad Pengenalan
                             </label>
                             <input
@@ -1623,12 +1662,12 @@ export default function SinglePageDashboard() {
                               placeholder="Contoh: MDR-1042"
                               value={profileForm.staff_no}
                               onChange={(e) => setProfileForm({ ...profileForm, staff_no: e.target.value })}
-                              className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                             />
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                               Jawatan &amp; Gred
                             </label>
                             <input
@@ -1636,27 +1675,27 @@ export default function SinglePageDashboard() {
                               placeholder="Contoh: Penolong Pegawai Tadbir N29"
                               value={profileForm.jawatan}
                               onChange={(e) => setProfileForm({ ...profileForm, jawatan: e.target.value })}
-                              className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                             />
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">No. Telefon</label>
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">No. Telefon</label>
                             <input
                               type="text"
                               placeholder="Contoh: 019-9876543"
                               value={profileForm.phone}
                               onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
-                              className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                             />
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">Jabatan / Unit</label>
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">Jabatan / Unit</label>
                             <select
                               value={profileForm.department_id}
                               onChange={(e) => setProfileForm({ ...profileForm, department_id: e.target.value })}
-                              className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                             >
                               <option value="">-- Pilih Jabatan --</option>
                               {departments.map((d) => (
@@ -1668,19 +1707,37 @@ export default function SinglePageDashboard() {
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                               E-mel Akaun Sistem (Tetap)
                             </label>
                             <input
                               type="email"
                               disabled
                               value={officerEmail}
-                              className="w-full cursor-not-allowed rounded-xl border border-[#a3cef1] bg-[#e7ecef] px-4 py-2.5 text-sm text-slate-500"
+                              className="w-full cursor-not-allowed rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] px-4 py-2.5 text-sm text-slate-500"
                             />
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
+                              E-mel Notifikasi (Peribadi / Rasmi)
+                            </label>
+                            <input
+                              type="email"
+                              placeholder="Contoh: pegawai@gmail.com atau nama@mdr.gov.my"
+                              value={profileForm.notification_email}
+                              onChange={(e) =>
+                                setProfileForm({ ...profileForm, notification_email: e.target.value })
+                              }
+                              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
+                            />
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              Digunakan untuk penghantaran notifikasi e-mel automatik. Jika dikosongkan, sistem akan menggunakan e-mel akaun sekiranya sah.
+                            </p>
                           </div>
                         </div>
 
-                        <div className="mt-6 border-t border-[#e7ecef] pt-5">
+                        <div className="mt-6 border-t border-[#f5f3ff] pt-5">
                           <SignaturePad
                             value={profileForm.signature_data}
                             onChange={(sig) => setProfileForm({ ...profileForm, signature_data: sig })}
@@ -1692,7 +1749,7 @@ export default function SinglePageDashboard() {
                           <button
                             type="submit"
                             disabled={savingProfile}
-                            className="rounded-2xl bg-[#274c77] px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-[#1e3b5c] disabled:opacity-50"
+                            className="rounded-2xl bg-[#5138a1] px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-[#432b85] disabled:opacity-50"
                           >
                             {savingProfile ? 'Menyimpan...' : 'Simpan Profil & Tandatangan'}
                           </button>
@@ -1700,108 +1757,7 @@ export default function SinglePageDashboard() {
                       </form>
                     )}
 
-                    {/* SUB-TAB 2: ACTIVITY LOGS */}
-                    {settingTab === 'LOGS' && (
-                      <div className="rounded-3xl border border-[#a3cef1] bg-white/95 p-6 shadow-sm">
-                        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <h3 className="text-lg font-bold text-[#274c77]">Log Aktiviti Pegawai</h3>
-                            <p className="text-xs text-slate-500">
-                              Merekod setiap aktiviti pegawai dari log masuk hingga log keluar beserta tarikh &amp; masa tepat.
-                            </p>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="flex gap-1 rounded-xl bg-[#e7ecef] p-1">
-                              {[
-                                { id: 'ALL', label: 'Semua' },
-                                { id: 'AUTH', label: 'Log Masuk/Keluar' },
-                                { id: 'REQUEST', label: 'Permohonan' },
-                                { id: 'PROFILE', label: 'Profil & Serah Tugas' },
-                              ].map((f) => (
-                                <button
-                                  key={f.id}
-                                  type="button"
-                                  onClick={() => setLogFilter(f.id as any)}
-                                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                                    logFilter === f.id ? 'bg-[#274c77] text-white' : 'text-[#274c77] hover:bg-white/70'
-                                  }`}
-                                >
-                                  {f.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            <input
-                              type="text"
-                              value={logSearch}
-                              onChange={(e) => setLogSearch(e.target.value)}
-                              placeholder="Cari aktiviti atau nama..."
-                              className="rounded-xl border border-[#a3cef1] bg-white px-3 py-1.5 text-xs text-[#274c77] outline-none focus:border-[#6096ba]"
-                            />
-
-                            <button
-                              type="button"
-                              onClick={fetchActivityLogs}
-                              className="rounded-xl border border-[#6096ba]/50 bg-white px-3 py-1.5 text-xs font-bold text-[#274c77] hover:bg-[#a3cef1]/25"
-                            >
-                              Segar Semula
-                            </button>
-                          </div>
-                        </div>
-
-                        {loadingLogs ? (
-                          <p className="py-10 text-center text-sm font-semibold text-[#6096ba]">
-                            Memuatkan rekod log aktiviti...
-                          </p>
-                        ) : (
-                          <div className="overflow-x-auto rounded-2xl border border-[#a3cef1]/70 bg-white">
-                            <table className="w-full border-collapse text-left text-xs">
-                              <thead>
-                                <tr className="border-b border-[#a3cef1]/70 bg-[#e7ecef]/70 text-[11px] font-bold uppercase tracking-wider text-[#274c77]">
-                                  <th className="px-4 py-3">Tarikh &amp; Masa</th>
-                                  <th className="px-4 py-3">Pegawai</th>
-                                  <th className="px-4 py-3">Jenis Aktiviti</th>
-                                  <th className="px-4 py-3">Keterangan Aktiviti</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#e7ecef]">
-                                {filteredLogs.length === 0 ? (
-                                  <tr>
-                                    <td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-400">
-                                      Tiada rekod aktiviti dijumpai.
-                                    </td>
-                                  </tr>
-                                ) : (
-                                  filteredLogs.map((log) => {
-                                    const badge = ACTION_BADGE[log.action_type] ?? {
-                                      label: log.action_type,
-                                      cls: 'bg-[#e7ecef] text-[#274c77]',
-                                    };
-                                    return (
-                                      <tr key={log.id} className="hover:bg-[#a3cef1]/15">
-                                        <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">
-                                          {fmtDateTime(log.created_at)}
-                                        </td>
-                                        <td className="px-4 py-3 font-bold text-[#274c77]">{log.actor_name}</td>
-                                        <td className="px-4 py-3">
-                                          <span className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${badge.cls}`}>
-                                            {badge.label}
-                                          </span>
-                                        </td>
-                                        <td className="px-4 py-3 text-slate-700">{log.description}</td>
-                                      </tr>
-                                    );
-                                  })
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* SUB-TAB 3: OFFICER HANDOVER (KEW.PS-8) */}
+                    {/* SUB-TAB 2: OFFICER HANDOVER (KEW.PS-8) */}
                     {settingTab === 'HANDOVER' && (
                       <div className="space-y-6">
                         {/* Outgoing Officer Summary Card */}
@@ -1811,7 +1767,7 @@ export default function SinglePageDashboard() {
                               <span className="rounded-lg bg-amber-200/80 px-2.5 py-1 text-[11px] font-extrabold uppercase text-amber-900">
                                 Pegawai Semasa (Menyerahkan Tugas)
                               </span>
-                              <h3 className="mt-2 text-lg font-bold text-[#274c77]">{profileForm.full_name}</h3>
+                              <h3 className="mt-2 text-lg font-bold text-[#5138a1]">{profileForm.full_name}</h3>
                               <p className="text-xs text-slate-600">
                                 {profileForm.jawatan || 'Tiada Jawatan'}
                                 {profileForm.staff_no ? ` · No. Staf: ${profileForm.staff_no}` : ''}
@@ -1839,9 +1795,9 @@ export default function SinglePageDashboard() {
                         {/* Incoming Officer Form */}
                         <form
                           onSubmit={handleOfficerHandover}
-                          className="rounded-3xl border border-[#a3cef1] bg-white/95 p-6 shadow-sm"
+                          className="rounded-2xl border border-[#ede9fe] bg-white p-6 shadow-sm"
                         >
-                          <h3 className="mb-4 text-lg font-bold text-[#274c77]">
+                          <h3 className="mb-4 text-lg font-bold text-[#5138a1]">
                             Maklumat Pegawai Baharu (Penerima Tugas KEW.PS-8)
                           </h3>
 
@@ -1849,7 +1805,7 @@ export default function SinglePageDashboard() {
                             <div
                               className={`mb-5 rounded-2xl p-3.5 text-xs font-bold ${
                                 handoverMsg.type === 'ok'
-                                  ? 'border border-[#6096ba] bg-[#a3cef1]/30 text-[#274c77]'
+                                  ? 'border border-[#6d55b8] bg-[#e9d5ff]/30 text-[#5138a1]'
                                   : 'border border-rose-200 bg-rose-50 text-rose-700'
                               }`}
                             >
@@ -1857,9 +1813,9 @@ export default function SinglePageDashboard() {
                             </div>
                           )}
 
-                          <div className="grid gap-4 md:grid-cols-2">
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                             <div>
-                              <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                              <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                                 Nama Penuh Pegawai Baharu *
                               </label>
                               <input
@@ -1868,12 +1824,12 @@ export default function SinglePageDashboard() {
                                 placeholder="Masukkan nama penuh pegawai pengganti"
                                 value={handoverForm.new_full_name}
                                 onChange={(e) => setHandoverForm({ ...handoverForm, new_full_name: e.target.value })}
-                                className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                               />
                             </div>
 
                             <div>
-                              <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                              <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                                 Jawatan &amp; Gred Pegawai Baharu *
                               </label>
                               <input
@@ -1882,12 +1838,12 @@ export default function SinglePageDashboard() {
                                 placeholder="Contoh: Penolong Pegawai Tadbir N29"
                                 value={handoverForm.new_jawatan}
                                 onChange={(e) => setHandoverForm({ ...handoverForm, new_jawatan: e.target.value })}
-                                className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                               />
                             </div>
 
                             <div>
-                              <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                              <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                                 No. Pekerja / No. K/P Baharu
                               </label>
                               <input
@@ -1895,12 +1851,12 @@ export default function SinglePageDashboard() {
                                 placeholder="Contoh: MDR-1088"
                                 value={handoverForm.new_staff_no}
                                 onChange={(e) => setHandoverForm({ ...handoverForm, new_staff_no: e.target.value })}
-                                className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                               />
                             </div>
 
                             <div>
-                              <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                              <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                                 No. Telefon Pegawai Baharu
                               </label>
                               <input
@@ -1908,12 +1864,12 @@ export default function SinglePageDashboard() {
                                 placeholder="Contoh: 013-4567890"
                                 value={handoverForm.new_phone}
                                 onChange={(e) => setHandoverForm({ ...handoverForm, new_phone: e.target.value })}
-                                className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                               />
                             </div>
 
                             <div className="md:col-span-2">
-                              <label className="mb-1 block text-xs font-bold uppercase text-[#6096ba]">
+                              <label className="mb-1 block text-xs font-bold uppercase text-[#6d55b8]">
                                 Catatan / Rujukan Memo Serah Tugas
                               </label>
                               <input
@@ -1921,12 +1877,12 @@ export default function SinglePageDashboard() {
                                 placeholder={`Contoh: Pertukaran penempatan pegawai stor berkuat kuasa 20 Nov ${currentMytYear}`}
                                 value={handoverForm.handover_note}
                                 onChange={(e) => setHandoverForm({ ...handoverForm, handover_note: e.target.value })}
-                                className="w-full rounded-xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm font-medium text-[#274c77] outline-none focus:border-[#6096ba]"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#5138a1] outline-none focus:border-[#6d55b8]"
                               />
                             </div>
                           </div>
 
-                          <div className="mt-6 border-t border-[#e7ecef] pt-5">
+                          <div className="mt-6 border-t border-[#f5f3ff] pt-5">
                             <SignaturePad
                               value={handoverForm.new_signature_data}
                               onChange={(sig) => setHandoverForm({ ...handoverForm, new_signature_data: sig })}
@@ -1952,9 +1908,7 @@ export default function SinglePageDashboard() {
                 )}
               </>
             )}
-          </section>
-        </div>
-      </div>
-    </>
+      </main>
+    </div>
   );
 }

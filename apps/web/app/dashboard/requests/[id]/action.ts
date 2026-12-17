@@ -1,7 +1,13 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
+import { after } from 'next/server';
 import { createClient } from '../../../../lib/supabase/server';
+import {
+  resolveBaseUrlFromHeaders,
+  sendNotificationEmailForEvent,
+} from '../../../../lib/notificationEmail';
 
 type Line = { id: number; approved_qty: number; note?: string };
 export type ProcessResult = { error: string } | { ok: true };
@@ -29,7 +35,6 @@ export async function processRequest(
     );
     if (!valid) return { error: 'Kuantiti tidak sah.' };
 
-    // 1. Approve request lines & deduct stock (uses database NOW() timestamp)
     const { error } = await supabase.rpc('approve_request_lines', {
       p_request_id: requestId,
       p_lines: lines.map((l) => ({
@@ -40,21 +45,16 @@ export async function processRequest(
     });
     if (error) return { error: error.message };
 
-    // 2. Use manual No. BPSI if entered; otherwise generate atomic BPSI/YYYY/00001 (MYT)
-    let bpsiNo = (customBpsiNo ?? '').trim();
-
-    if (!bpsiNo) {
-      const { data: generatedBpsi, error: seqError } = await supabase.rpc(
-        'generate_kew_ps_number',
-        { p_prefix: 'BPSI' }
-      );
-      if (seqError) {
-        return { error: `Permohonan diluluskan, tetapi gagal menjana No. BPSI: ${seqError.message}` };
+    const manualBpsi = (customBpsiNo ?? '').trim();
+    if (manualBpsi) {
+      const { error: bpsiErr } = await supabase.rpc('set_request_bpsi', {
+        p_request_id: requestId,
+        p_bpsi_no: manualBpsi,
+      });
+      if (bpsiErr) {
+        return { error: `Permohonan diluluskan, tetapi gagal menyimpan No. BPSI: ${bpsiErr.message}` };
       }
-      bpsiNo = String(generatedBpsi);
     }
-
-    
   } else {
     if (!reason.trim()) return { error: 'Sila nyatakan sebab penolakan.' };
 
@@ -64,6 +64,29 @@ export async function processRequest(
     });
     if (error) return { error: error.message };
   }
+
+  const officerNotes =
+    decision === 'Approved'
+      ? lines
+          .map((l) => (l.note ?? '').trim())
+          .filter(Boolean)
+          .join('; ')
+      : reason.trim();
+
+  const wasEdited =
+    decision === 'Approved' && lines.some((l) => Boolean((l.note ?? '').trim()));
+
+  const reqHeaders = await headers();
+  const baseUrl = resolveBaseUrlFromHeaders(reqHeaders);
+
+  // Non-blocking email notification to the requester (runs after response)
+  after(async () => {
+    await sendNotificationEmailForEvent(supabase, 'request_processed', requestId, {
+      officerNote: officerNotes || null,
+      wasEdited,
+      baseUrl,
+    });
+  });
 
   revalidatePath('/dashboard');
   revalidatePath('/admin');

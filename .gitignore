@@ -57,3 +57,40 @@ logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# =========================
+# AI Workspace & Local Tool Configs
+# =========================
+.gemini/
+.antigravity/
+.claude/
+
+# =========================
+# Database Dumps, Backups & Migration Outputs
+# =========================
+*.sql
+!supabase/migrations/*.sql
+backup_*.sql
+backup_*.json
+backup_before_excel_*
+import_*.sql
+*.dump
+supabase/.temp/
+
+# =========================
+# Raw Almari Excel Files & Audit Reports
+# =========================
+scripts/almari-excel/
+*.xlsx
+*.xls
+*.csv
+verification_report*.csv
+
+# =========================
+# Context Packing & Temporary Scratch Files
+# =========================
+repomix-output.xml
+mdr-codebase-context.txt
+mdr-full-codebase.txt
+dummy.html
+merge/

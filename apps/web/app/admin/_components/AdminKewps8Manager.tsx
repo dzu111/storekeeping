@@ -1,27 +1,103 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
 import { buildKewps8Html, type Kewps8Data } from '../../../lib/kewps8Html';
 
-type WorkflowTab =
-  | 'USER_PENDING'
+type PipelineTab =
   | 'OFFICER_ACTION'
   | 'USER_VERIFY'
   | 'NEEDS_BPSI'
-  | 'COMPLETED';
+  | 'COMPLETED'
+  | 'REJECTED';
 
-type OfficerSubFilter = 'ALL' | 'FULL' | 'ADJUSTED' | 'REJECTED';
+type VerifyChip = 'WAITING' | 'CONFIRMED';
 
-const PAGE_SIZE = 15;
-
-const QUARTER_LABELS: Record<string, string> = {
-  ALL: 'Semua Suku',
-  Q1: 'Q1 (Jan – Mac)',
-  Q2: 'Q2 (Apr – Jun)',
-  Q3: 'Q3 (Jul – Sep)',
-  Q4: 'Q4 (Okt – Dis)',
+type ItemInfo = {
+  name?: string | null;
+  item_code?: string | null;
+  unit?: string | null;
+  current_stock?: number | null;
 };
+
+type RequestLine = {
+  id: number;
+  qty_requested: number;
+  qty_approved: number | null;
+  qty_received: number | null;
+  note_requester?: string | null;
+  note_officer?: string | null;
+  note_receipt?: string | null;
+  items?: ItemInfo | ItemInfo[] | null;
+};
+
+type RequestRecord = {
+  id: number;
+  status: string;
+  bpsi_no: string | null;
+  remarks: string | null;
+  reject_reason: string | null;
+  has_discrepancy: boolean | null;
+  discrepancy_note: string | null;
+  request_date: string | null;
+  approved_at: string | null;
+  received_at: string | null;
+  requester_name: string | null;
+  requester_jawatan: string | null;
+  approver_name: string | null;
+  approver_jawatan: string | null;
+  requester?:
+    | { full_name?: string | null; jawatan?: string | null }
+    | Array<{ full_name?: string | null; jawatan?: string | null }>
+    | null;
+  departments?:
+    | { name?: string | null; department_code?: string | null }
+    | Array<{ name?: string | null; department_code?: string | null }>
+    | null;
+  request_items?: RequestLine[] | null;
+};
+
+type ActivityLogRow = {
+  id: number;
+  actor_name: string | null;
+  action_type: string | null;
+  description: string | null;
+  created_at: string | null;
+};
+
+type OverrideApproveLine = {
+  id: number;
+  code: string;
+  name: string;
+  unit: string;
+  requested: number;
+  stock: number;
+  max: number;
+  approved: number;
+  note: string;
+};
+
+const one = <T,>(v: T | T[] | null | undefined): T | null =>
+  Array.isArray(v) ? (v[0] ?? null) : (v ?? null);
+
+function getCurrentMytYearMonth(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 7); // YYYY-MM
+}
+
+function getMytYearMonth(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 7);
+}
+
+function getCurrentMytMonthLabel(): string {
+  return new Intl.DateTimeFormat('ms-MY', {
+    timeZone: 'Asia/Kuala_Lumpur',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
+}
 
 function getCurrentMytYear(): number {
   return Number(
@@ -29,180 +105,646 @@ function getCurrentMytYear(): number {
   );
 }
 
-function getMytDateParts(iso?: string | null): { year: string; month: number } | null {
-  if (!iso) return null;
+function getAgeDays(iso?: string | null): number {
+  if (!iso) return 0;
   const d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
-  const myt = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }); // YYYY-MM-DD
+  if (isNaN(d.getTime())) return 0;
+  const nowMyt = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+  const reqMyt = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+  const diffMs = new Date(`${nowMyt}T00:00:00Z`).getTime() - new Date(`${reqMyt}T00:00:00Z`).getTime();
+  return Math.max(0, Math.floor(diffMs / 86400000));
+}
+
+function formatAge(days: number): string {
+  return days <= 0 ? 'Hari ini' : `${days} hari lalu`;
+}
+
+function fmtDateTime(iso?: string | null): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '-';
+  return new Intl.DateTimeFormat('ms-MY', {
+    timeZone: 'Asia/Kuala_Lumpur',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
+function hasBpsi(r: RequestRecord): boolean {
+  return Boolean((r.bpsi_no ?? '').trim());
+}
+
+function getOfficerOutcome(r: RequestRecord): 'FULL' | 'ADJUSTED' | 'REJECTED' {
+  if (r.status === 'Rejected' || r.status === 'Cancelled') return 'REJECTED';
+  const lines = r.request_items ?? [];
+  const reduced = lines.some(
+    (l) => typeof l.qty_approved === 'number' && l.qty_approved < (l.qty_requested ?? 0)
+  );
+  return reduced ? 'ADJUSTED' : 'FULL';
+}
+
+function getStageMeta(r: RequestRecord): {
+  label: string;
+  badgeCls: string;
+  stepCount: number;
+  isTerminal: boolean;
+} {
+  if (r.status === 'Rejected' || r.status === 'Cancelled') {
+    return {
+      label: r.status === 'Cancelled' ? 'Dibatalkan' : 'Ditolak',
+      badgeCls: 'bg-rose-100 text-rose-800 border-rose-200',
+      stepCount: 1,
+      isTerminal: true,
+    };
+  }
+  if (r.status === 'Received' && hasBpsi(r)) {
+    return {
+      label: 'Borang Lengkap',
+      badgeCls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+      stepCount: 5,
+      isTerminal: true,
+    };
+  }
+  if (r.status === 'Received') {
+    return {
+      label: 'Perlu No. BPSI',
+      badgeCls: 'bg-amber-100 text-amber-800 border-amber-200',
+      stepCount: 3,
+      isTerminal: false,
+    };
+  }
+  if (r.status === 'Approved') {
+    return {
+      label: 'Menunggu Pemohon',
+      badgeCls: 'bg-[#e9d5ff]/45 text-[#5138a1] border-[#6d55b8]/40',
+      stepCount: 2,
+      isTerminal: false,
+    };
+  }
   return {
-    year: myt.slice(0, 4),
-    month: Number(myt.slice(5, 7)),
+    label: 'Menunggu Pegawai',
+    badgeCls: 'bg-amber-100 text-amber-800 border-amber-200',
+    stepCount: 1,
+    isTerminal: false,
   };
 }
 
-function getQuarter(iso?: string | null): 'Q1' | 'Q2' | 'Q3' | 'Q4' | null {
-  const parts = getMytDateParts(iso);
-  if (!parts) return null;
-  if (parts.month <= 3) return 'Q1';
-  if (parts.month <= 6) return 'Q2';
-  if (parts.month <= 9) return 'Q3';
-  return 'Q4';
+function computeNextSequentialBpsi(allRequests: RequestRecord[], year: number): string {
+  const prefix = `BPSI/${year}/`;
+  let maxSeq = 0;
+  for (const r of allRequests) {
+    const val = (r.bpsi_no ?? '').trim().toUpperCase();
+    if (!val) continue;
+    const match = val.match(/^BPSI\/(\d{4})\/(\d+)$/);
+    if (match && Number(match[1]) === year) {
+      const seq = Number(match[2]);
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+  return `${prefix}${String(maxSeq + 1).padStart(5, '0')}`;
 }
 
-function getYear(iso?: string | null): string | null {
-  return getMytDateParts(iso)?.year ?? null;
+function getRequesterName(r: RequestRecord): string {
+  const rel = one(r.requester);
+  return (rel?.full_name || r.requester_name || 'Pemohon Tidak Diketahui').trim();
 }
 
-function getOfficerOutcome(req: any): 'FULL' | 'ADJUSTED' | 'REJECTED' {
-  if (req.status === 'Rejected') return 'REJECTED';
-  const lines: any[] = req.request_items ?? [];
-  const hasReduction = lines.some(
-    (l) => typeof l.qty_approved === 'number' && l.qty_approved < (l.qty_requested ?? 0)
-  );
-  return hasReduction ? 'ADJUSTED' : 'FULL';
+function getRequesterJawatan(r: RequestRecord): string {
+  const rel = one(r.requester);
+  return (rel?.jawatan || r.requester_jawatan || '-').trim();
 }
 
-export default function AdminKewps8Manager({ onSaved }: { onSaved?: () => void }) {
+function getDeptDisplay(r: RequestRecord): { code: string; name: string; full: string } {
+  const dept = one(r.departments);
+  const code = (dept?.department_code ?? '').trim();
+  const name = (dept?.name ?? '').trim();
+  const full = code && name ? `[${code}] ${name}` : name || code || '-';
+  return { code, name, full };
+}
+
+function getItemSummary(r: RequestRecord): string {
+  const lines = r.request_items ?? [];
+  if (lines.length === 0) return 'Tiada item';
+  const first = lines[0];
+  const info = one(first.items);
+  const firstName = info?.name || 'Item';
+  const qty = first.qty_approved ?? first.qty_requested;
+  const unit = info?.unit ? ` ${info.unit}` : '';
+  return `${qty}${unit} · ${firstName}`;
+}
+
+const PROGRESS_STEPS = ['Mohon', 'Lulus', 'Terima', 'No. BPSI', 'Lengkap'] as const;
+
+export default function AdminKewps8Manager({
+  onSaved,
+  onOpenArchive,
+}: {
+  onSaved?: () => void;
+  onOpenArchive?: () => void;
+}) {
   const currentMytYear = getCurrentMytYear();
-  const [requests, setRequests] = useState<any[]>([]);
-  const [bpsiInputs, setBpsiInputs] = useState<Record<number, string>>({});
-  const [editingCompletedId, setEditingCompletedId] = useState<number | null>(null);
-  const [savingId, setSavingId] = useState<number | null>(null);
-  const [generatingId, setGeneratingId] = useState<number | null>(null);
+  const currentMytYm = getCurrentMytYearMonth();
+  const currentMonthLabel = getCurrentMytMonthLabel();
+  const [requests, setRequests] = useState<RequestRecord[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Navigation & Filters
-  const [activeTab, setActiveTab] = useState<WorkflowTab>('NEEDS_BPSI');
-  const [officerFilter, setOfficerFilter] = useState<OfficerSubFilter>('ALL');
-  const [yearFilter, setYearFilter] = useState<string>('ALL');
-  const [quarterFilter, setQuarterFilter] = useState<string>('ALL');
+  // Active 5-tab pipeline state
+  const [activeTab, setActiveTab] = useState<PipelineTab>('NEEDS_BPSI');
+  const [verifyChip, setVerifyChip] = useState<VerifyChip>('WAITING');
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  // KEW.PS-8 Preview Modal State
-  const [previewReqId, setPreviewReqId] = useState<number | null>(null);
-  const [previewHtml, setPreviewHtml] = useState<string>('');
+  // BPSI input & save state
+  const [bpsiInput, setBpsiInput] = useState('');
+  const [bpsiError, setBpsiError] = useState('');
+  const [savingBpsi, setSavingBpsi] = useState(false);
+
+  // Admin Override Tindakan Pegawai modal state (Approve / Edit Quantities / Reject)
+  const [officerOverrideReq, setOfficerOverrideReq] = useState<RequestRecord | null>(null);
+  const [officerOverrideMode, setOfficerOverrideMode] = useState<'APPROVE' | 'REJECT'>('APPROVE');
+  const [officerOverrideLines, setOfficerOverrideLines] = useState<OverrideApproveLine[]>([]);
+  const [officerOverrideReason, setOfficerOverrideReason] = useState('');
+  const [officerOverrideError, setOfficerOverrideError] = useState('');
+  const [savingOfficerOverride, setSavingOfficerOverride] = useState(false);
+
+  // Admin Override Pengesahan Pengguna modal state
+  const [receiptOverrideReq, setReceiptOverrideReq] = useState<RequestRecord | null>(null);
+  const [receiptOverrideReason, setReceiptOverrideReason] = useState('');
+  const [receiptOverrideError, setReceiptOverrideError] = useState('');
+  const [savingReceiptOverride, setSavingReceiptOverride] = useState(false);
+
+  // KEW.PS-8 Preview & Print modal state
+  const [previewReq, setPreviewReq] = useState<RequestRecord | null>(null);
+  const [previewHtml, setPreviewHtml] = useState('');
   const [loadingPreview, setLoadingPreview] = useState(false);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [frameHeight, setFrameHeight] = useState('225mm');
 
-  const loadRequests = useCallback(async () => {
-    setLoading(true);
+  // Toast feedback
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const itemRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+
+  const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 5000);
+  }, []);
+
+  const loadData = useCallback(async (mode: 'initial' | 'silent' = 'initial') => {
+    if (mode === 'initial') setLoading(true);
     const supabase = createClient();
 
-    let query = supabase
-      .from('requests')
-      .select(`
-        id,
-        status,
-        bpsi_no,
-        remarks,
-        reject_reason,
-        has_discrepancy,
-        discrepancy_note,
-        request_date,
-        approved_at,
-        received_at,
-        requester:users!requests_user_id_fkey(full_name, jawatan),
-        departments(name, department_code),
-        request_items(
+    const [reqRes, logRes] = await Promise.all([
+      supabase
+        .from('requests')
+        .select(`
           id,
-          qty_requested,
-          qty_approved,
-          qty_received,
-          note_officer,
-          note_receipt,
-          items(name, item_code, unit)
-        )
-      `)
-      .neq('status', 'Cancelled')
-      .order('id', { ascending: false })
-      .limit(5000);
+          status,
+          bpsi_no,
+          remarks,
+          reject_reason,
+          has_discrepancy,
+          discrepancy_note,
+          request_date,
+          approved_at,
+          received_at,
+          requester_name,
+          requester_jawatan,
+          approver_name,
+          approver_jawatan,
+          requester:users!requests_user_id_fkey(full_name, jawatan),
+          departments(name, department_code),
+          request_items(
+            id,
+            qty_requested,
+            qty_approved,
+            qty_received,
+            note_requester,
+            note_officer,
+            note_receipt,
+            items(name, item_code, unit, current_stock)
+          )
+        `)
+        .order('request_date', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(5000),
+      supabase
+        .from('officer_activity_logs')
+        .select('id, actor_name, action_type, description, created_at')
+        .order('created_at', { ascending: true })
+        .limit(1000),
+    ]);
 
-    if (yearFilter !== 'ALL') {
-      query = query
-        .gte('request_date', `${yearFilter}-01-01T00:00:00+08:00`)
-        .lte('request_date', `${yearFilter}-12-31T23:59:59.999+08:00`);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      setMsg({ type: 'err', text: `Ralat memuatkan senarai permohonan: ${error.message}` });
+    if (reqRes.error) {
+      showToast('err', `Ralat memuatkan senarai permohonan: ${reqRes.error.message}`);
       setLoading(false);
       return;
     }
 
-    const rows = data ?? [];
-    setRequests(rows);
-
-    const initialInputs: Record<number, string> = {};
-    rows.forEach((r: any) => {
-      initialInputs[r.id] = r.bpsi_no ?? '';
-    });
-    setBpsiInputs(initialInputs);
+    setRequests((reqRes.data ?? []) as RequestRecord[]);
+    if (!logRes.error && logRes.data) {
+      setActivityLogs(logRes.data as ActivityLogRow[]);
+    }
     setLoading(false);
-  }, [yearFilter]);
+  }, [showToast]);
 
   useEffect(() => {
-    loadRequests();
-  }, [loadRequests]);
+    loadData('initial');
+  }, [loadData]);
 
-  // Reset pagination whenever tab or filter changes
+  // Live Supabase Realtime subscription + window/tab focus sync
   useEffect(() => {
-    setPage(1);
-    setExpandedId(null);
-  }, [activeTab, officerFilter, yearFilter, quarterFilter, search]);
-
-  const handleAutoGenerateBpsi = async (reqId: number) => {
-    setGeneratingId(reqId);
-    setMsg(null);
     const supabase = createClient();
-    const { data, error } = await supabase.rpc('generate_kew_ps_number', {
-      p_prefix: 'BPSI',
-    });
+    const channel = supabase
+      .channel('admin-kewps8-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, () => {
+        loadData('silent');
+        onSaved?.();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'request_items' }, () => {
+        loadData('silent');
+        onSaved?.();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+        loadData('silent');
+        onSaved?.();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'officer_activity_logs' }, () => {
+        loadData('silent');
+      })
+      .subscribe();
 
-    if (error || !data) {
-      setGeneratingId(null);
-      setMsg({
-        type: 'err',
-        text: `Gagal menjana No. BPSI automatik: ${error?.message || 'Tiada respons'}`,
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadData('silent');
+        onSaved?.();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      supabase.removeChannel(channel);
+    };
+  }, [loadData, onSaved]);
+
+  // Tab badge counts (active unfinished queues show ALL dates; Borang Lengkap & Ditolak show current month only)
+  const counts = useMemo(() => {
+    const isCurrentMonth = (r: RequestRecord) => getMytYearMonth(r.request_date) === currentMytYm;
+    return {
+      OFFICER_ACTION: requests.filter((r) => r.status === 'Pending').length,
+      USER_VERIFY: requests.filter((r) => r.status === 'Approved').length,
+      NEEDS_BPSI: requests.filter((r) => r.status === 'Received' && !hasBpsi(r)).length,
+      COMPLETED: requests.filter((r) => r.status === 'Received' && hasBpsi(r) && isCurrentMonth(r)).length,
+      REJECTED: requests.filter(
+        (r) => (r.status === 'Rejected' || r.status === 'Cancelled') && isCurrentMonth(r)
+      ).length,
+    };
+  }, [requests, currentMytYm]);
+
+  // Records matching the active tab (before search)
+  const tabRecords = useMemo(() => {
+    const isCurrentMonth = (r: RequestRecord) => getMytYearMonth(r.request_date) === currentMytYm;
+    return requests.filter((r) => {
+      if (activeTab === 'OFFICER_ACTION') return r.status === 'Pending';
+      if (activeTab === 'USER_VERIFY') {
+        return verifyChip === 'WAITING' ? r.status === 'Approved' : r.status === 'Received';
+      }
+      if (activeTab === 'NEEDS_BPSI') return r.status === 'Received' && !hasBpsi(r);
+      if (activeTab === 'COMPLETED') return r.status === 'Received' && hasBpsi(r) && isCurrentMonth(r);
+      return (r.status === 'Rejected' || r.status === 'Cancelled') && isCurrentMonth(r);
+    });
+  }, [requests, activeTab, verifyChip, currentMytYm]);
+
+  // Search-filtered & newest-first sorted queue for the active tab
+  const queue = useMemo(() => {
+    const raw = search.trim().toLowerCase();
+    const qNoHash = raw.replace(/^#/, '').trim();
+
+    return tabRecords
+      .filter((r) => {
+        if (!raw) return true;
+        const idStr = String(r.id);
+        const name = getRequesterName(r).toLowerCase();
+        const jawatan = getRequesterJawatan(r).toLowerCase();
+        const dept = getDeptDisplay(r);
+        const bpsi = (r.bpsi_no ?? '').toLowerCase();
+        const remarks = (r.remarks ?? '').toLowerCase();
+        const itemMatch = (r.request_items ?? []).some((li) => {
+          const info = one(li.items);
+          return (
+            (info?.name ?? '').toLowerCase().includes(raw) ||
+            (info?.item_code ?? '').toLowerCase().includes(raw)
+          );
+        });
+        return (
+          `#${idStr}`.includes(raw) ||
+          (qNoHash.length > 0 && idStr.includes(qNoHash)) ||
+          name.includes(raw) ||
+          jawatan.includes(raw) ||
+          dept.full.toLowerCase().includes(raw) ||
+          dept.code.toLowerCase().includes(raw) ||
+          dept.name.toLowerCase().includes(raw) ||
+          bpsi.includes(raw) ||
+          remarks.includes(raw) ||
+          itemMatch
+        );
+      })
+      .sort((a, b) => {
+        // Newest first so latest requests always appear at the top
+        const tA = a.request_date ? new Date(a.request_date).getTime() : 0;
+        const tB = b.request_date ? new Date(b.request_date).getTime() : 0;
+        if (tA !== tB) return tB - tA;
+        return b.id - a.id;
       });
-      return;
+  }, [tabRecords, search]);
+
+  // Active selected record (always defaults to first in queue if current selection leaves queue)
+  const selectedReq = useMemo(
+    () => queue.find((r) => r.id === selectedId) ?? queue[0] ?? null,
+    [queue, selectedId]
+  );
+
+  useEffect(() => {
+    if (selectedReq && selectedReq.id !== selectedId) {
+      setSelectedId(selectedReq.id);
+    } else if (!selectedReq && selectedId !== null) {
+      setSelectedId(null);
+    }
+  }, [selectedReq, selectedId]);
+
+  // Auto-populate suggested sequential No. BPSI whenever a Belum Ada No. BPSI record is selected
+  const suggestedBpsi = useMemo(
+    () => computeNextSequentialBpsi(requests, currentMytYear),
+    [requests, currentMytYear]
+  );
+
+  useEffect(() => {
+    setBpsiError('');
+    if (selectedReq && activeTab === 'NEEDS_BPSI') {
+      setBpsiInput((selectedReq.bpsi_no ?? '').trim() || suggestedBpsi);
+    } else if (selectedReq) {
+      setBpsiInput((selectedReq.bpsi_no ?? '').trim());
+    } else {
+      setBpsiInput('');
+    }
+  }, [selectedReq?.id, activeTab, suggestedBpsi, selectedReq]);
+
+  // Keyboard ArrowUp / ArrowDown navigation between queue records
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (officerOverrideReq || receiptOverrideReq || previewReq) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      if (queue.length === 0) return;
+
+      e.preventDefault();
+      const currentIdx = queue.findIndex((r) => r.id === selectedReq?.id);
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? Math.min(queue.length - 1, currentIdx + 1)
+          : Math.max(0, currentIdx - 1);
+      const next = queue[nextIdx];
+      if (next) {
+        setSelectedId(next.id);
+        window.requestAnimationFrame(() => {
+          itemRefs.current[next.id]?.scrollIntoView({ block: 'nearest' });
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [queue, selectedReq, officerOverrideReq, receiptOverrideReq, previewReq]);
+
+  // Build chronological Rekod Tindakan audit trail for the selected record
+  const selectedAuditTrail = useMemo(() => {
+    if (!selectedReq) return [];
+    const entries: { ts: number; time: string; text: string; tone?: 'normal' | 'override' | 'reject' }[] = [];
+
+    if (selectedReq.request_date) {
+      entries.push({
+        ts: new Date(selectedReq.request_date).getTime(),
+        time: fmtDateTime(selectedReq.request_date),
+        text: `Permohonan dihantar oleh ${getRequesterName(selectedReq)} (${getDeptDisplay(selectedReq).full}).`,
+      });
     }
 
-    setBpsiInputs((prev) => ({
-      ...prev,
-      [reqId]: String(data),
-    }));
-    setGeneratingId(null);
+    if (selectedReq.approved_at) {
+      const outcome = getOfficerOutcome(selectedReq);
+      const approver = selectedReq.approver_name || 'Pegawai Stor';
+      entries.push({
+        ts: new Date(selectedReq.approved_at).getTime(),
+        time: fmtDateTime(selectedReq.approved_at),
+        text:
+          outcome === 'ADJUSTED'
+            ? `Diluluskan dengan pelarasan kuantiti oleh ${approver}.`
+            : `Diluluskan penuh oleh ${approver}.`,
+      });
+    }
+
+    if (selectedReq.received_at) {
+      entries.push({
+        ts: new Date(selectedReq.received_at).getTime(),
+        time: fmtDateTime(selectedReq.received_at),
+        text: selectedReq.has_discrepancy
+          ? `Penerimaan disahkan dengan perbezaan kuantiti${selectedReq.discrepancy_note ? `: ${selectedReq.discrepancy_note}` : '.'}`
+          : 'Penerimaan barangan disahkan.',
+      });
+    }
+
+    if (selectedReq.status === 'Rejected') {
+      entries.push({
+        ts: selectedReq.request_date ? new Date(selectedReq.request_date).getTime() + 1 : Date.now(),
+        time: '-',
+        text: `Permohonan ditolak${selectedReq.reject_reason ? `: ${selectedReq.reject_reason}` : '.'}`,
+        tone: 'reject',
+      });
+    }
+
+    const reqTagRegex = new RegExp(`#${selectedReq.id}(?:\\b|[^0-9])`);
+    for (const log of activityLogs) {
+      const desc = log.description ?? '';
+      if (!reqTagRegex.test(desc)) continue;
+      if (log.action_type === 'VIEW_REQUEST') continue;
+      const isOverride = (log.action_type ?? '').includes('OVERRIDE') || desc.includes('OVERRIDE ADMIN');
+      entries.push({
+        ts: log.created_at ? new Date(log.created_at).getTime() : Date.now(),
+        time: fmtDateTime(log.created_at),
+        text: `${log.actor_name ? `[${log.actor_name}] ` : ''}${desc}`,
+        tone: isOverride ? 'override' : 'normal',
+      });
+    }
+
+    return entries.sort((a, b) => a.ts - b.ts);
+  }, [selectedReq, activityLogs]);
+
+  // Helper: pick the next record in the current queue after completing an action
+  const pickNextId = (currentId: number): number | null => {
+    const idx = queue.findIndex((r) => r.id === currentId);
+    if (idx === -1) return null;
+    return queue[idx + 1]?.id ?? queue[idx - 1]?.id ?? null;
   };
 
-  const handleSaveBpsi = async (req: any) => {
-    const rawValue = (bpsiInputs[req.id] ?? '').trim();
-    if (!rawValue && req.status === 'Received' && !(req.bpsi_no ?? '').trim()) {
-      setMsg({ type: 'err', text: `Sila masukkan No. BPSI untuk Permohonan #${req.id} sebelum menyimpan.` });
+  // Open Admin Override Tindakan Pegawai modal
+  const openOfficerOverrideModal = (req: RequestRecord) => {
+    const mapped: OverrideApproveLine[] = (req.request_items ?? []).map((line) => {
+      const info = one(line.items);
+      const stock = typeof info?.current_stock === 'number' ? info.current_stock : line.qty_requested;
+      const max = Math.max(0, Math.min(line.qty_requested, stock));
+      return {
+        id: line.id,
+        code: info?.item_code || '-',
+        name: info?.name || 'Item tidak dijumpai',
+        unit: info?.unit || '',
+        requested: line.qty_requested,
+        stock,
+        max,
+        approved: max,
+        note: '',
+      };
+    });
+    setOfficerOverrideLines(mapped);
+    setOfficerOverrideMode('APPROVE');
+    setOfficerOverrideReason('');
+    setOfficerOverrideError('');
+    setOfficerOverrideReq(req);
+  };
+
+  const setOverrideLineQty = (lineId: number, nextQty: number) => {
+    setOfficerOverrideLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== lineId) return l;
+        const clamped = Math.max(0, Math.min(l.max, Number.isFinite(nextQty) ? nextQty : 0));
+        return { ...l, approved: clamped };
+      })
+    );
+  };
+
+  const setOverrideLineNote = (lineId: number, text: string) => {
+    setOfficerOverrideLines((prev) =>
+      prev.map((l) => (l.id === lineId ? { ...l, note: text } : l))
+    );
+  };
+
+  // Submit Admin Override Tindakan Pegawai (Approve Full/Edited OR Reject)
+  const handleConfirmOfficerOverride = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!officerOverrideReq) return;
+
+    const reason = officerOverrideReason.trim();
+    if (!reason) {
+      setOfficerOverrideError('Sebab override wajib diisi.');
       return;
     }
 
-    setSavingId(req.id);
-    setMsg(null);
+    const totalApproved = officerOverrideLines.reduce((sum, l) => sum + l.approved, 0);
+    if (officerOverrideMode === 'APPROVE' && totalApproved <= 0) {
+      setOfficerOverrideError('Tiada kuantiti diluluskan. Sila pilih "Tolak Permohonan" jika semua kuantiti ialah 0.');
+      return;
+    }
+
+    const nextId = pickNextId(officerOverrideReq.id);
+    setSavingOfficerOverride(true);
+    setOfficerOverrideError('');
+
+    const supabase = createClient();
+    if (officerOverrideMode === 'APPROVE') {
+      const { error } = await supabase.rpc('admin_override_approve_request', {
+        p_request_id: officerOverrideReq.id,
+        p_lines: officerOverrideLines.map((l) => ({
+          id: l.id,
+          qty: l.approved,
+          note: l.note.trim(),
+        })),
+        p_reason: reason,
+      });
+
+      if (error) {
+        setSavingOfficerOverride(false);
+        setOfficerOverrideError(error.message || 'Gagal meluluskan permohonan (Override).');
+        return;
+      }
+
+      const idDone = officerOverrideReq.id;
+      setSavingOfficerOverride(false);
+      setOfficerOverrideReq(null);
+      setSelectedId(nextId);
+      showToast('ok', `Override Kelulusan Admin direkodkan untuk Permohonan #${idDone}. Dipindahkan ke Pengesahan Pengguna.`);
+    } else {
+      const { error } = await supabase.rpc('admin_override_reject_request', {
+        p_request_id: officerOverrideReq.id,
+        p_reason: reason,
+      });
+
+      if (error) {
+        setSavingOfficerOverride(false);
+        setOfficerOverrideError(error.message || 'Gagal menolak permohonan (Override).');
+        return;
+      }
+
+      const idDone = officerOverrideReq.id;
+      setSavingOfficerOverride(false);
+      setOfficerOverrideReq(null);
+      setSelectedId(nextId);
+      showToast('ok', `Override Penolakan Admin direkodkan untuk Permohonan #${idDone}. Dipindahkan ke tab Ditolak.`);
+    }
+
+    await loadData('silent');
+    onSaved?.();
+  };
+
+  // Action: Save No. BPSI (with client + DB uniqueness enforcement & auto-advance)
+  const handleSaveBpsi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedReq) return;
+    setBpsiError('');
+
+    const clean = bpsiInput.trim();
+    if (!clean) {
+      setBpsiError('Sila masukkan No. BPSI sebelum menyimpan.');
+      return;
+    }
+
+    const duplicate = requests.some(
+      (r) => r.id !== selectedReq.id && (r.bpsi_no ?? '').trim().toLowerCase() === clean.toLowerCase()
+    );
+    if (duplicate) {
+      setBpsiError(`No. BPSI "${clean}" sudah digunakan pada permohonan lain. Sila guna nombor unik.`);
+      return;
+    }
+
+    const nextId = pickNextId(selectedReq.id);
+    setSavingBpsi(true);
 
     const supabase = createClient();
     const { error } = await supabase.rpc('set_request_bpsi', {
-      p_request_id: req.id,
-      p_bpsi_no: rawValue || null,
+      p_request_id: selectedReq.id,
+      p_bpsi_no: clean,
     });
 
     if (error) {
-      setSavingId(null);
-      setMsg({ type: 'err', text: `Gagal menyimpan No. BPSI (#${req.id}): ${error.message}` });
+      setSavingBpsi(false);
+      const isDupErr =
+        error.code === '23505' ||
+        error.message.toLowerCase().includes('unique') ||
+        error.message.toLowerCase().includes('duplicate');
+      setBpsiError(
+        isDupErr
+          ? `No. BPSI "${clean}" sudah wujud dalam pangkalan data. Sila masukkan nombor lain.`
+          : `Gagal menyimpan No. BPSI: ${error.message}`
+      );
       return;
     }
 
-    // Record audit log (non-blocking)
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -211,26 +753,59 @@ export default function AdminKewps8Manager({ onSaved }: { onSaved?: () => void }
         user_id: user.id,
         actor_name: 'Admin Sistem',
         action_type: 'UPDATE_BPSI',
-        description: rawValue
-          ? `Tetapkan No. BPSI "${rawValue}" untuk Borang Permohonan Stok #${req.id}`
-          : `Kosongkan No. BPSI untuk Borang Permohonan Stok #${req.id}`,
+        description: `No. BPSI "${clean}" dimasukkan oleh Admin untuk Permohonan #${selectedReq.id}.`,
       });
     }
 
-    setSavingId(null);
-    setEditingCompletedId(null);
-    setMsg({
-      type: 'ok',
-      text: rawValue
-        ? `No. BPSI "${rawValue}" berjaya disimpan untuk Permohonan #${req.id}. Borang dipindahkan ke tab Borang Lengkap.`
-        : `No. BPSI untuk Permohonan #${req.id} telah dikosongkan.`,
-    });
-    await loadRequests();
+    setSavingBpsi(false);
+    setSelectedId(nextId);
+    showToast('ok', `Permohonan #${selectedReq.id} lengkap dengan No. BPSI ${clean}.`);
+    await loadData('silent');
     onSaved?.();
   };
 
-  const openPreview = async (req: any) => {
-    setPreviewReqId(req.id);
+  // Action: Admin Override Pengesahan Pengguna
+  const handleConfirmReceiptOverride = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!receiptOverrideReq) return;
+    const reason = receiptOverrideReason.trim();
+    if (!reason) {
+      setReceiptOverrideError('Sebab override wajib diisi.');
+      return;
+    }
+
+    const nextId = pickNextId(receiptOverrideReq.id);
+    setSavingReceiptOverride(true);
+    setReceiptOverrideError('');
+
+    const supabase = createClient();
+    const { error } = await supabase.rpc('admin_override_confirm_receipt', {
+      p_request_id: receiptOverrideReq.id,
+      p_reason: reason,
+    });
+
+    if (error) {
+      setSavingReceiptOverride(false);
+      setReceiptOverrideError(error.message || 'Gagal melaksanakan Override Pengesahan.');
+      return;
+    }
+
+    const overriddenId = receiptOverrideReq.id;
+    setSavingReceiptOverride(false);
+    setReceiptOverrideReq(null);
+    setReceiptOverrideReason('');
+    setSelectedId(nextId);
+    showToast(
+      'ok',
+      `Override Pengesahan direkodkan untuk Permohonan #${overriddenId}. Dipindahkan ke tab Belum Ada No. BPSI.`
+    );
+    await loadData('silent');
+    onSaved?.();
+  };
+
+  // Action: Open Official KEW.PS-8 A4 Preview & Print Modal
+  const openKewps8Preview = async (req: RequestRecord) => {
+    setPreviewReq(req);
     setLoadingPreview(true);
     setPreviewHtml('');
     setFrameHeight('225mm');
@@ -240,15 +815,14 @@ export default function AdminKewps8Manager({ onSaved }: { onSaved?: () => void }
 
     if (error || !data) {
       setLoadingPreview(false);
-      setPreviewReqId(null);
-      setMsg({ type: 'err', text: `Gagal menjana borang KEW.PS-8: ${error?.message || 'Tiada data'}` });
+      setPreviewReq(null);
+      showToast('err', `Gagal menjana borang KEW.PS-8: ${error?.message || 'Tiada data'}`);
       return;
     }
 
-    const currentBpsi = (bpsiInputs[req.id] ?? req.bpsi_no ?? '').trim() || null;
     const merged: Kewps8Data = {
       ...(data as Kewps8Data),
-      bpsi_no: currentBpsi,
+      bpsi_no: (req.bpsi_no ?? '').trim() || (data as Kewps8Data).bpsi_no || null,
     };
 
     setPreviewHtml(buildKewps8Html(merged));
@@ -262,172 +836,105 @@ export default function AdminKewps8Manager({ onSaved }: { onSaved?: () => void }
     }
   };
 
-  const handlePrint = () => {
+  const handlePrintKewps8 = () => {
     frameRef.current?.contentWindow?.focus();
     frameRef.current?.contentWindow?.print();
   };
 
-  // Available years from 2026 through current Malaysian year + any historical records
-  const availableYears = useMemo(() => {
-    const set = new Set<string>();
-    for (let yr = 2026; yr <= currentMytYear; yr++) {
-      set.add(String(yr));
-    }
-    requests.forEach((r) => {
-      const y = getYear(r.request_date);
-      if (y) set.add(y);
-    });
-    return Array.from(set).sort((a, b) => Number(b) - Number(a));
-  }, [requests, currentMytYear]);
-
-  // Tab counts (matching exact 5-step flow)
-  const counts = useMemo(() => {
-    return {
-      USER_PENDING: requests.filter((r) => r.status === 'Pending').length,
-      OFFICER_ACTION: requests.filter((r) => ['Approved', 'Received', 'Rejected'].includes(r.status)).length,
-      USER_VERIFY: requests.filter((r) => ['Approved', 'Received'].includes(r.status)).length,
-      NEEDS_BPSI: requests.filter((r) => r.status === 'Received' && !(r.bpsi_no ?? '').trim()).length,
-      COMPLETED: requests.filter((r) => r.status === 'Received' && Boolean((r.bpsi_no ?? '').trim())).length,
-    };
-  }, [requests]);
-
-  // Filtered dataset for active tab
-  const filtered = useMemo(() => {
-    return requests.filter((r) => {
-      const hasBpsi = Boolean((r.bpsi_no ?? '').trim());
-
-      if (activeTab === 'USER_PENDING' && r.status !== 'Pending') return false;
-      if (activeTab === 'OFFICER_ACTION') {
-        if (!['Approved', 'Received', 'Rejected'].includes(r.status)) return false;
-        if (officerFilter !== 'ALL' && getOfficerOutcome(r) !== officerFilter) return false;
-      }
-      if (activeTab === 'USER_VERIFY' && !['Approved', 'Received'].includes(r.status)) return false;
-      if (activeTab === 'NEEDS_BPSI' && !(r.status === 'Received' && !hasBpsi)) return false;
-      if (activeTab === 'COMPLETED' && !(r.status === 'Received' && hasBpsi)) return false;
-
-      if (yearFilter !== 'ALL' && getYear(r.request_date) !== yearFilter) return false;
-      if (quarterFilter !== 'ALL' && getQuarter(r.request_date) !== quarterFilter) return false;
-
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      const requester = Array.isArray(r.requester) ? r.requester[0] : r.requester;
-      const dept = Array.isArray(r.departments) ? r.departments[0] : r.departments;
-      const itemMatch = (r.request_items ?? []).some((li: any) => {
-        const info = Array.isArray(li.items) ? li.items[0] : li.items;
-        return (
-          (info?.name ?? '').toLowerCase().includes(q) ||
-          (info?.item_code ?? '').toLowerCase().includes(q)
-        );
-      });
-
-      return (
-        String(r.id).includes(q) ||
-        (r.bpsi_no ?? '').toLowerCase().includes(q) ||
-        (requester?.full_name ?? '').toLowerCase().includes(q) ||
-        (dept?.name ?? '').toLowerCase().includes(q) ||
-        (dept?.department_code ?? '').toLowerCase().includes(q) ||
-        itemMatch
-      );
-    });
-  }, [requests, activeTab, officerFilter, yearFilter, quarterFilter, search]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-
-  const tabs: { id: WorkflowTab; step: string; label: string; count: number; badgeCls: string }[] = [
-    {
-      id: 'USER_PENDING',
-      step: '1',
-      label: 'Permohonan Pengguna',
-      count: counts.USER_PENDING,
-      badgeCls: 'bg-[#e7ecef] text-[#274c77]',
-    },
+  const tabs: { id: PipelineTab; label: string; count: number; badgeTone: string }[] = [
     {
       id: 'OFFICER_ACTION',
-      step: '2',
       label: 'Tindakan Pegawai',
       count: counts.OFFICER_ACTION,
-      badgeCls: 'bg-[#a3cef1]/45 text-[#274c77]',
+      badgeTone: 'bg-amber-200 text-amber-900',
     },
     {
       id: 'USER_VERIFY',
-      step: '3',
       label: 'Pengesahan Pengguna',
       count: counts.USER_VERIFY,
-      badgeCls: 'bg-[#6096ba]/25 text-[#274c77]',
+      badgeTone: 'bg-[#e9d5ff]/50 text-[#5138a1]',
     },
     {
       id: 'NEEDS_BPSI',
-      step: '4',
       label: 'Belum Ada No. BPSI',
       count: counts.NEEDS_BPSI,
-      badgeCls: 'bg-amber-400 text-[#274c77]',
+      badgeTone: 'bg-amber-200 text-amber-900',
     },
     {
       id: 'COMPLETED',
-      step: '5',
       label: 'Borang Lengkap',
       count: counts.COMPLETED,
-      badgeCls: 'bg-emerald-100 text-emerald-800',
+      badgeTone: 'bg-emerald-100 text-emerald-800',
+    },
+    {
+      id: 'REJECTED',
+      label: 'Ditolak',
+      count: counts.REJECTED,
+      badgeTone: 'bg-rose-100 text-rose-800',
     },
   ];
 
+  const overrideTotalApproved = officerOverrideLines.reduce((sum, l) => sum + l.approved, 0);
+  const overrideIsPartial = officerOverrideLines.some((l) => l.approved < l.requested);
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4">
+      {/* Header + Real-Time Search */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-[#274c77]">Aliran Borang Permohonan Stok (KEW.PS-8)</h2>
+          <h2 className="text-2xl font-bold text-[#5138a1]">Borang Permohonan Stok</h2>
           <p className="text-xs text-slate-600">
-            Pemantauan aliran 5 peringkat: Permohonan Pengguna &rarr; Tindakan Pegawai &rarr; Pengesahan Pengguna &rarr; Input No. BPSI &rarr; Borang Lengkap.
+            Pengurusan borang KEW.PS-8 secara langsung · Guna kekunci anak panah (↑ / ↓) untuk bertukar rekod.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadRequests}
-          className="rounded-2xl border border-[#6096ba]/50 bg-white px-4 py-2 text-xs font-bold text-[#274c77] shadow-sm transition hover:border-[#274c77] hover:bg-[#a3cef1]/20"
-        >
-          Muat Semula
-        </button>
+        <div className="relative w-full sm:w-80">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari ID, nama, jabatan, item, No. BPSI"
+            aria-label="Cari permohonan stok"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-3.5 pr-9 text-sm text-[#5138a1] shadow-xs outline-none transition focus:border-[#5138a1] focus:ring-2 focus:ring-[#e9d5ff]/50"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Kosongkan carian"
+              className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-bold text-slate-400 hover:text-[#5138a1]"
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
 
-      {msg && (
-        <div
-          className={`rounded-2xl border p-3.5 text-sm font-medium ${
-            msg.type === 'ok'
-              ? 'border-[#6096ba] bg-[#a3cef1]/30 text-[#274c77]'
-              : 'border-rose-200 bg-rose-50 text-rose-700'
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
-
-      {/* 5 Workflow Tabs */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      {/* Exact 5-Tab Pipeline Bar */}
+      <nav
+        aria-label="Peringkat Borang Permohonan Stok"
+        className="flex gap-1.5 overflow-x-auto rounded-2xl border border-[#ede9fe] bg-white p-1.5 shadow-xs"
+      >
         {tabs.map((t) => {
-          const active = activeTab === t.id;
+          const isActive = activeTab === t.id;
           return (
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`flex items-center justify-between rounded-2xl border p-3.5 text-left transition ${
-                active
-                  ? 'border-[#274c77] bg-[#274c77] text-white shadow-md'
-                  : 'border-[#a3cef1]/80 bg-white text-[#274c77] hover:bg-[#a3cef1]/15'
+              onClick={() => {
+                setActiveTab(t.id);
+                setSelectedId(null);
+              }}
+              className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold whitespace-nowrap transition sm:text-sm ${
+                isActive
+                  ? 'bg-[#5138a1] text-white shadow-sm'
+                  : 'text-[#5138a1] hover:bg-[#f5f3ff]/70'
               }`}
             >
-              <div className="min-w-0 pr-2">
-                <p className={`text-[10px] font-bold uppercase tracking-wider ${active ? 'text-[#a3cef1]' : 'text-[#6096ba]'}`}>
-                  Peringkat {t.step}
-                </p>
-                <p className="truncate text-xs font-bold">{t.label}</p>
-              </div>
+              <span>{t.label}</span>
               <span
-                className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
-                  active ? 'bg-[#e7ecef] text-[#274c77]' : t.badgeCls
+                className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                  isActive ? 'bg-white/20 text-white' : t.badgeTone
                 }`}
               >
                 {t.count}
@@ -435,405 +942,765 @@ export default function AdminKewps8Manager({ onSaved }: { onSaved?: () => void }
             </button>
           );
         })}
-      </div>
+      </nav>
 
-      {/* Sub-filters for Tab 2 (Officer Action) */}
-      {activeTab === 'OFFICER_ACTION' && (
+      {/* Filter Chips for Tab 2 (Pengesahan Pengguna) only */}
+      {activeTab === 'USER_VERIFY' && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-[#274c77]">Tapis Keputusan Pegawai:</span>
           {(
             [
-              { id: 'ALL', label: 'Semua Tindakan' },
-              { id: 'FULL', label: 'Diluluskan Penuh' },
-              { id: 'ADJUSTED', label: 'Diluluskan (Diubahsuai / Adjust)' },
-              { id: 'REJECTED', label: 'Ditolak' },
+              { id: 'WAITING', label: 'Menunggu' },
+              { id: 'CONFIRMED', label: 'Telah disahkan' },
             ] as const
-          ).map((sub) => (
+          ).map((chip) => (
             <button
-              key={sub.id}
+              key={chip.id}
               type="button"
-              onClick={() => setOfficerFilter(sub.id)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                officerFilter === sub.id
-                  ? 'bg-[#6096ba] text-white shadow-sm'
-                  : 'border border-[#a3cef1] bg-white text-[#274c77] hover:bg-[#a3cef1]/20'
+              onClick={() => {
+                setVerifyChip(chip.id);
+                setSelectedId(null);
+              }}
+              className={`rounded-xl border px-3.5 py-1.5 text-xs font-bold transition ${
+                verifyChip === chip.id
+                  ? 'border-[#5138a1] bg-[#5138a1] text-white shadow-xs'
+                  : 'border-[#e9d5ff] bg-white text-[#5138a1] hover:bg-[#f5f3ff]/70'
               }`}
             >
-              {sub.label}
+              {chip.label}
             </button>
           ))}
         </div>
       )}
 
-      {/* Search + Year / Quarter Long-Term Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Cari ID, No. BPSI, nama pemohon, jabatan, atau item..."
-          className="min-w-[240px] flex-1 rounded-2xl border border-[#a3cef1] bg-white px-4 py-2.5 text-sm text-[#274c77] shadow-sm focus:border-[#6096ba] focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
-        />
-
-        <select
-          value={yearFilter}
-          onChange={(e) => setYearFilter(e.target.value)}
-          className="rounded-2xl border border-[#6096ba] bg-white px-3.5 py-2.5 text-xs font-bold text-[#274c77] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
-        >
-          <option value="ALL">Tahun: Semua</option>
-          {availableYears.map((y) => (
-            <option key={y} value={y}>
-              Tahun {y}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={quarterFilter}
-          onChange={(e) => setQuarterFilter(e.target.value)}
-          className="rounded-2xl border border-[#6096ba] bg-white px-3.5 py-2.5 text-xs font-bold text-[#274c77] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
-        >
-          {Object.entries(QUARTER_LABELS).map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Main Table */}
-      {loading ? (
-        <p className="py-10 text-center text-sm font-semibold text-[#6096ba]">Memuatkan rekod permohonan...</p>
-      ) : paginated.length === 0 ? (
-        <div className="rounded-3xl border border-[#a3cef1] bg-white p-10 text-center text-sm text-slate-500">
-          Tiada rekod ditemui dalam peringkat ini.
-        </div>
-      ) : (
-        <div className="overflow-x-auto rounded-3xl border border-[#a3cef1] bg-white p-4 shadow-sm">
-          <table className="w-full text-left text-sm text-slate-600">
-            <thead className="border-b border-[#a3cef1]/70 bg-[#e7ecef]/60 text-xs font-bold uppercase text-[#274c77]">
-              <tr>
-                <th className="rounded-tl-xl px-3 py-3">ID &amp; Tarikh</th>
-                <th className="py-3">Pemohon &amp; Jabatan</th>
-                <th className="py-3 text-center">Item</th>
-                <th className="py-3 text-center">Status Peringkat</th>
-                <th className="py-3">
-                  {activeTab === 'NEEDS_BPSI'
-                    ? 'Masukkan No. BPSI'
-                    : activeTab === 'COMPLETED'
-                    ? 'No. BPSI'
-                    : 'Catatan / Rujukan'}
-                </th>
-                <th className="rounded-tr-xl px-3 py-3 text-right">Tindakan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#e7ecef]">
-              {paginated.map((req) => {
-                const requester = Array.isArray(req.requester) ? req.requester[0] : req.requester;
-                const dept = Array.isArray(req.departments) ? req.departments[0] : req.departments;
-                const lines: any[] = req.request_items ?? [];
-                const outcome = getOfficerOutcome(req);
-                const isExpanded = expandedId === req.id;
-                const currentInput = bpsiInputs[req.id] ?? '';
-                const isEditingCompleted = editingCompletedId === req.id;
-
-                return (
-                  <Fragment key={req.id}>
-                    <tr className="transition hover:bg-[#a3cef1]/15">
-                      <td className="px-3 py-3.5">
-                        <p className="font-mono text-xs font-bold text-[#274c77]">#{req.id}</p>
-                        <p className="text-[11px] text-[#6096ba]">
-                          {req.request_date
-                            ? new Date(req.request_date).toLocaleDateString('ms-MY', {
-                                timeZone: 'Asia/Kuala_Lumpur',
-                                day: '2-digit',
-                                month: 'short',
-                                year: 'numeric',
-                              })
-                            : '-'}
-                        </p>
-                      </td>
-
-                      <td className="py-3.5 pr-3">
-                        <p className="font-semibold text-[#274c77]">{requester?.full_name || '-'}</p>
-                        <p className="text-xs text-slate-500">
-                          {dept?.department_code ? `${dept.department_code} · ` : ''}
-                          {dept?.name || '-'}
-                        </p>
-                      </td>
-
-                      <td className="py-3.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedId(isExpanded ? null : req.id)}
-                          className="rounded-lg border border-[#a3cef1] bg-[#e7ecef]/70 px-2.5 py-1 text-xs font-bold text-[#274c77] transition hover:bg-[#a3cef1]/30"
-                        >
-                          {lines.length} item {isExpanded ? '▲' : '▼'}
-                        </button>
-                      </td>
-
-                      <td className="py-3.5 text-center">
-                        {activeTab === 'USER_PENDING' && (
-                          <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">
-                            Menunggu Semakan Pegawai
-                          </span>
-                        )}
-
-                        {activeTab === 'OFFICER_ACTION' && (
-                          <>
-                            {outcome === 'REJECTED' && (
-                              <span className="inline-block rounded-full bg-rose-100 px-3 py-1 text-[11px] font-bold text-rose-800">
-                                Ditolak Pegawai
-                              </span>
-                            )}
-                            {outcome === 'ADJUSTED' && (
-                              <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">
-                                Diluluskan (Diubahsuai)
-                              </span>
-                            )}
-                            {outcome === 'FULL' && (
-                              <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-bold text-emerald-800">
-                                Diluluskan Penuh
-                              </span>
-                            )}
-                          </>
-                        )}
-
-                        {activeTab === 'USER_VERIFY' && (
-                          <div className="space-y-1">
-                            {req.status === 'Received' ? (
-                              <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-bold text-emerald-800">
-                                Telah Disahkan Pemohon
-                              </span>
-                            ) : (
-                              <span className="inline-block rounded-full bg-[#a3cef1]/45 px-3 py-1 text-[11px] font-bold text-[#274c77]">
-                                Menunggu Pengesahan Pemohon
-                              </span>
-                            )}
-                            {req.has_discrepancy && (
-                              <p className="text-[10px] font-bold text-amber-700">Ada Laporan Perbezaan</p>
-                            )}
-                          </div>
-                        )}
-
-                        {activeTab === 'NEEDS_BPSI' && (
-                          <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">
-                            Sedia Diisi No. BPSI
-                          </span>
-                        )}
-
-                        {activeTab === 'COMPLETED' && (
-                          <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-bold text-emerald-800">
-                            Lengkap &amp; Rasmi
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Column 5: Dynamic per tab */}
-                      <td className="py-3.5 pr-3">
-                        {activeTab === 'NEEDS_BPSI' ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <input
-                              type="text"
-                              value={currentInput}
-                              onChange={(e) =>
-                                setBpsiInputs((prev) => ({
-                                  ...prev,
-                                  [req.id]: e.target.value,
-                                }))
-                              }
-                              placeholder={`BPSI/${currentMytYear}/00001`}
-                              className="w-40 rounded-xl border border-[#a3cef1] bg-white px-3 py-1.5 font-mono text-xs font-semibold text-[#274c77] focus:border-[#6096ba] focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
-                            />
-                            <button
-                              type="button"
-                              disabled={generatingId === req.id || savingId === req.id}
-                              onClick={() => handleAutoGenerateBpsi(req.id)}
-                              title={`Jana nombor BPSI/${currentMytYear}/XXXXX automatik`}
-                              className="rounded-xl border border-[#6096ba] bg-[#a3cef1]/30 px-2.5 py-1.5 text-xs font-bold text-[#274c77] transition hover:bg-[#a3cef1]/60 disabled:opacity-40"
-                            >
-                              {generatingId === req.id ? '...' : 'Auto'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={savingId === req.id || !currentInput.trim()}
-                              onClick={() => handleSaveBpsi(req)}
-                              className="rounded-xl bg-[#274c77] px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-[#1e3b5c] disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              {savingId === req.id ? 'Menyimpan...' : 'Simpan'}
-                            </button>
-                          </div>
-                        ) : activeTab === 'COMPLETED' ? (
-                          isEditingCompleted ? (
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={currentInput}
-                                onChange={(e) =>
-                                  setBpsiInputs((prev) => ({
-                                    ...prev,
-                                    [req.id]: e.target.value,
-                                  }))
-                                }
-                                className="w-36 rounded-xl border border-[#a3cef1] bg-white px-2.5 py-1 font-mono text-xs font-semibold text-[#274c77]"
-                              />
-                              <button
-                                type="button"
-                                disabled={savingId === req.id}
-                                onClick={() => handleSaveBpsi(req)}
-                                className="rounded-lg bg-[#274c77] px-2.5 py-1 text-[11px] font-bold text-white"
-                              >
-                                Simpan
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingCompletedId(null);
-                                  setBpsiInputs((prev) => ({ ...prev, [req.id]: req.bpsi_no ?? '' }));
-                                }}
-                                className="rounded-lg bg-[#e7ecef] px-2 py-1 text-[11px] font-bold text-[#274c77]"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-2">
-                              <span className="rounded-lg border border-[#a3cef1] bg-[#e7ecef]/70 px-2.5 py-1 font-mono text-xs font-bold text-[#274c77]">
-                                {req.bpsi_no}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setEditingCompletedId(req.id)}
-                                className="text-[11px] font-semibold text-[#6096ba] hover:text-[#274c77] hover:underline"
-                              >
-                                Ubah
-                              </button>
-                            </div>
-                          )
-                        ) : (
-                          <p className="max-w-xs truncate text-xs text-slate-500">
-                            {req.status === 'Rejected'
-                              ? req.reject_reason || 'Tiada sebab dinyatakan'
-                              : req.discrepancy_note || req.remarks || '-'}
-                          </p>
-                        )}
-                      </td>
-
-                      {/* Column 6: Preview / Download */}
-                      <td className="px-3 py-3.5 text-right">
-                        {req.status === 'Rejected' ? (
-                          <span className="text-xs text-slate-400">-</span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openPreview(req)}
-                            className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
-                              activeTab === 'COMPLETED'
-                                ? 'bg-[#274c77] text-white shadow-sm hover:bg-[#1e3b5c]'
-                                : 'border border-[#6096ba]/60 bg-[#a3cef1]/30 text-[#274c77] hover:bg-[#a3cef1]/55'
-                            }`}
-                          >
-                            {activeTab === 'COMPLETED' ? 'Muat Turun / Cetak' : 'Lihat Borang'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-
-                    {/* Expandable Line-Item Breakdown */}
-                    {isExpanded && (
-                      <tr className="bg-[#e7ecef]/50">
-                        <td colSpan={6} className="px-4 py-3">
-                          <div className="rounded-2xl border border-[#a3cef1] bg-white p-3">
-                            <p className="mb-2 text-[11px] font-bold uppercase text-[#6096ba]">
-                              Perincian Item Permohonan #{req.id}
-                            </p>
-                            <table className="w-full text-xs">
-                              <thead>
-                                <tr className="border-b border-[#e7ecef] text-[#274c77]">
-                                  <th className="pb-1.5 text-left">Kod &amp; Perihal Stok</th>
-                                  <th className="pb-1.5 text-center">Dimohon</th>
-                                  <th className="pb-1.5 text-center">Diluluskan</th>
-                                  <th className="pb-1.5 text-center">Diterima</th>
-                                  <th className="pb-1.5 text-left">Catatan Pegawai / Penerima</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#e7ecef]">
-                                {lines.map((li: any) => {
-                                  const info = Array.isArray(li.items) ? li.items[0] : li.items;
-                                  return (
-                                    <tr key={li.id}>
-                                      <td className="py-1.5 font-semibold text-[#274c77]">
-                                        {info?.item_code ? `[${info.item_code}] ` : ''}
-                                        {info?.name || '-'}
-                                      </td>
-                                      <td className="py-1.5 text-center">{li.qty_requested ?? '-'}</td>
-                                      <td className="py-1.5 text-center font-semibold text-[#6096ba]">
-                                        {li.qty_approved ?? '-'}
-                                      </td>
-                                      <td className="py-1.5 text-center font-semibold text-emerald-700">
-                                        {li.qty_received ?? '-'}
-                                      </td>
-                                      <td className="py-1.5 text-slate-500">
-                                        {[li.note_officer, li.note_receipt].filter(Boolean).join(' · ') || '-'}
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-
-          {/* Pagination Footer */}
-          {totalPages > 1 && (
-            <div className="mt-4 flex items-center justify-between border-t border-[#e7ecef] pt-3 text-xs text-slate-500">
-              <span>
-                Menunjukkan {(page - 1) * PAGE_SIZE + 1} – {Math.min(page * PAGE_SIZE, filtered.length)} daripada{' '}
-                {filtered.length} rekod
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="rounded-xl border border-[#a3cef1] bg-white px-3 py-1.5 font-bold text-[#274c77] disabled:opacity-40"
-                >
-                  &larr; Sebelumnya
-                </button>
-                <span className="font-bold text-[#274c77]">
-                  Halaman {page} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="rounded-xl border border-[#a3cef1] bg-white px-3 py-1.5 font-bold text-[#274c77] disabled:opacity-40"
-                >
-                  Seterusnya &rarr;
-                </button>
-              </div>
-            </div>
+      {/* Subtle Current-Month Helper Note in Borang Lengkap & Ditolak */}
+      {(activeTab === 'COMPLETED' || activeTab === 'REJECTED') && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e9d5ff]/80 bg-[#f4f8fc] px-4 py-2.5 text-xs text-slate-600">
+          <span>
+            Memaparkan rekod bulan semasa sahaja (<strong className="text-[#5138a1]">{currentMonthLabel}</strong>). Rekod terdahulu boleh dicapai di{' '}
+            <strong className="text-[#5138a1]">Arkib Borang KEW.PS-8</strong>.
+          </span>
+          {onOpenArchive && (
+            <button
+              type="button"
+              onClick={onOpenArchive}
+              className="shrink-0 rounded-xl border border-[#6d55b8]/60 bg-white px-3 py-1.5 text-xs font-bold text-[#5138a1] shadow-xs transition hover:border-[#5138a1] hover:bg-[#f5f3ff]"
+            >
+              Buka Arkib Borang KEW.PS-8 &rarr;
+            </button>
           )}
         </div>
       )}
 
-      {/* KEW.PS-8 Form Preview & Print/Download Modal */}
-      {previewReqId !== null && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#274c77]/80 p-4 backdrop-blur-sm">
-          <div className="mx-auto mb-3 flex w-full max-w-[297mm] items-center justify-between rounded-2xl border border-[#a3cef1] bg-white px-5 py-3 shadow-lg">
-            <div className="flex items-center gap-3">
-              <span className="text-sm font-bold text-[#274c77]">
-                Borang Permohonan Stok (KEW.PS-8) #{previewReqId}
+      {search.trim() && (
+        <p className="text-xs font-medium text-slate-500">
+          Menunjukkan <span className="font-bold text-[#5138a1]">{queue.length}</span> daripada{' '}
+          {tabRecords.length} rekod bagi carian &ldquo;{search.trim()}&rdquo;.
+        </p>
+      )}
+
+      {/* Master-Detail Split View */}
+      {loading ? (
+        <div className="rounded-2xl border border-[#ede9fe] bg-white p-12 text-center text-sm font-semibold text-[#6d55b8]">
+          Memuatkan borang permohonan stok...
+        </div>
+      ) : queue.length === 0 || !selectedReq ? (
+        <div className="rounded-2xl border border-[#ede9fe] bg-white p-10 text-center text-sm text-slate-500">
+          Tiada rekod dalam paparan ini. Tukar tab atau kosongkan carian.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+          {/* LEFT PANE: Newest-first Queue List */}
+          <div className="max-h-[260px] overflow-y-auto rounded-2xl border border-[#ede9fe] bg-white p-1.5 shadow-xs lg:max-h-[70vh]">
+            {queue.map((item) => {
+              const isSelected = item.id === selectedReq.id;
+              const ageDays = getAgeDays(item.request_date);
+              const meta = getStageMeta(item);
+              const isLate = ageDays > 3 && !meta.isTerminal;
+              const dept = getDeptDisplay(item);
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[item.id] = el;
+                  }}
+                  type="button"
+                  onClick={() => setSelectedId(item.id)}
+                  className={`mb-1 block w-full rounded-xl p-3 text-left transition last:mb-0 ${
+                    isSelected
+                      ? 'bg-[#e5eef8] ring-1 ring-[#6d55b8]/60'
+                      : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-bold text-[#5138a1]">
+                      {getRequesterName(item)}
+                    </span>
+                    <span className="shrink-0 font-mono text-xs font-semibold text-[#6d55b8]">
+                      #{item.id}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-xs font-medium text-slate-700">
+                    {getItemSummary(item)}
+                  </p>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="truncate">{dept.code || dept.name || '-'}</span>
+                    <span className={`shrink-0 font-semibold ${isLate ? 'text-rose-600' : 'text-slate-500'}`}>
+                      {formatAge(ageDays)}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* RIGHT PANE: Selected Record Detail */}
+          {(() => {
+            const meta = getStageMeta(selectedReq);
+            const ageDays = getAgeDays(selectedReq.request_date);
+            const isLate = ageDays > 3 && !meta.isTerminal;
+            const lines = selectedReq.request_items ?? [];
+            const dept = getDeptDisplay(selectedReq);
+
+            return (
+              <section className="min-w-0 rounded-2xl border border-[#ede9fe] bg-white p-5 shadow-xs sm:p-6">
+                {/* Detail Card Top Header (with top-right KEW.PS-8 Print CTA in Borang Lengkap) */}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-full border px-3 py-0.5 text-xs font-bold ${meta.badgeCls}`}>
+                        {meta.label}
+                      </span>
+                      {isLate && (
+                        <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-0.5 text-xs font-bold text-rose-700">
+                          Lewat ({ageDays} hari)
+                        </span>
+                      )}
+                      {hasBpsi(selectedReq) && (
+                        <span className="rounded-full border border-[#e9d5ff] bg-[#f5f3ff] px-3 py-0.5 font-mono text-xs font-bold text-[#5138a1]">
+                          {selectedReq.bpsi_no}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-3">
+                      <h3 className="text-xl font-extrabold text-[#5138a1]">
+                        Permohonan #{selectedReq.id}
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {lines.length} jenis item · Dihantar {fmtDateTime(selectedReq.request_date)} ({formatAge(ageDays)})
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Top-Right KEW.PS-8 Button for Borang Lengkap */}
+                  {activeTab === 'COMPLETED' && (
+                    <button
+                      type="button"
+                      onClick={() => openKewps8Preview(selectedReq)}
+                      className="shrink-0 rounded-xl bg-[#5138a1] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#432b85] sm:text-sm"
+                    >
+                      Lihat dan Cetak Borang
+                    </button>
+                  )}
+                </div>
+
+                {/* 5-Step Progress Tracker */}
+                <div className="my-5 grid grid-cols-5 gap-1.5">
+                  {PROGRESS_STEPS.map((stepLabel, idx) => {
+                    const reached = idx < meta.stepCount;
+                    return (
+                      <div
+                        key={stepLabel}
+                        className={`border-t-4 pt-1.5 text-[11px] font-bold sm:text-xs ${
+                          reached
+                            ? 'border-[#5138a1] text-[#5138a1]'
+                            : 'border-slate-200 text-slate-400'
+                        }`}
+                      >
+                        {stepLabel}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Requester Metadata */}
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-2xl bg-[#f4effc] p-4 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-[11px] font-bold uppercase tracking-wide text-[#6d55b8]">Pemohon</dt>
+                    <dd className="mt-0.5 font-bold text-[#5138a1]">{getRequesterName(selectedReq)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-bold uppercase tracking-wide text-[#6d55b8]">Jawatan</dt>
+                    <dd className="mt-0.5 font-medium text-slate-700">{getRequesterJawatan(selectedReq)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-bold uppercase tracking-wide text-[#6d55b8]">Jabatan / Bahagian</dt>
+                    <dd className="mt-0.5 font-medium text-slate-700">{dept.full}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-bold uppercase tracking-wide text-[#6d55b8]">Pegawai Pelulus</dt>
+                    <dd className="mt-0.5 font-medium text-slate-700">
+                      {selectedReq.approver_name || '-'}
+                      {selectedReq.approver_jawatan ? ` (${selectedReq.approver_jawatan})` : ''}
+                    </dd>
+                  </div>
+                  {selectedReq.remarks && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-[11px] font-bold uppercase tracking-wide text-[#6d55b8]">Catatan Pemohon</dt>
+                      <dd className="mt-0.5 text-slate-700">{selectedReq.remarks}</dd>
+                    </div>
+                  )}
+                  {selectedReq.reject_reason && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 sm:col-span-2">
+                      <dt className="text-[11px] font-bold uppercase tracking-wide text-rose-700">Sebab Penolakan</dt>
+                      <dd className="mt-0.5 font-medium text-rose-900">{selectedReq.reject_reason}</dd>
+                    </div>
+                  )}
+                  {selectedReq.has_discrepancy && selectedReq.discrepancy_note && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 sm:col-span-2">
+                      <dt className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
+                        Catatan Perbezaan Penerimaan
+                      </dt>
+                      <dd className="mt-0.5 font-medium text-amber-950">{selectedReq.discrepancy_note}</dd>
+                    </div>
+                  )}
+                </dl>
+
+                {/* Multi-Item Breakdown Table */}
+                <div className="mt-5">
+                  <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-[#6d55b8]">
+                    Senarai Item Dimohon ({lines.length})
+                  </h4>
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-[#f4effc] text-[11px] font-bold uppercase tracking-wide text-[#5138a1]">
+                          <th className="px-3 py-2.5">Kod</th>
+                          <th className="px-3 py-2.5">Perihal Stok</th>
+                          <th className="px-3 py-2.5">Unit</th>
+                          <th className="px-3 py-2.5 text-center">Dimohon</th>
+                          <th className="px-3 py-2.5 text-center">Diluluskan</th>
+                          {selectedReq.status === 'Received' && (
+                            <th className="px-3 py-2.5 text-center">Diterima</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {lines.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={selectedReq.status === 'Received' ? 6 : 5}
+                              className="px-3 py-4 text-center text-slate-400"
+                            >
+                              Tiada rekod item.
+                            </td>
+                          </tr>
+                        ) : (
+                          lines.map((line) => {
+                            const info = one(line.items);
+                            const isReduced =
+                              typeof line.qty_approved === 'number' &&
+                              line.qty_approved < line.qty_requested;
+                            return (
+                              <tr key={line.id} className="hover:bg-slate-50/70">
+                                <td className="whitespace-nowrap px-3 py-2.5 font-mono font-bold text-[#6d55b8]">
+                                  {info?.item_code || '-'}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <p className="font-semibold text-[#5138a1]">{info?.name || 'Item tidak dijumpai'}</p>
+                                  {selectedReq.status === 'Pending' && typeof info?.current_stock === 'number' && (
+                                    <p className="mt-0.5 text-[11px] text-slate-500">
+                                      Baki stok semasa: {info.current_stock} {info?.unit || ''}
+                                    </p>
+                                  )}
+                                  {line.note_requester && (
+                                    <p className="mt-0.5 text-[11px] text-slate-500">
+                                      Catatan pemohon: {line.note_requester}
+                                    </p>
+                                  )}
+                                  {line.note_officer && (
+                                    <p className="mt-0.5 text-[11px] text-amber-700">
+                                      Catatan pegawai: {line.note_officer}
+                                    </p>
+                                  )}
+                                  {line.note_receipt && (
+                                    <p className="mt-0.5 text-[11px] text-emerald-700">
+                                      Penerimaan: {line.note_receipt}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
+                                  {info?.unit || '-'}
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-bold text-slate-700">
+                                  {line.qty_requested}
+                                </td>
+                                <td
+                                  className={`px-3 py-2.5 text-center font-bold ${
+                                    isReduced ? 'text-amber-700' : 'text-[#5138a1]'
+                                  }`}
+                                >
+                                  {line.qty_approved ?? '-'}
+                                </td>
+                                {selectedReq.status === 'Received' && (
+                                  <td className="px-3 py-2.5 text-center font-bold text-emerald-700">
+                                    {line.qty_received ?? '-'}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Chronological Rekod Tindakan Audit Trail */}
+                <div className="mt-5">
+                  <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-[#6d55b8]">
+                    Rekod Tindakan
+                  </h4>
+                  <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-xs">
+                    {selectedAuditTrail.length === 0 ? (
+                      <p className="text-slate-400">Belum ada rekod tindakan.</p>
+                    ) : (
+                      selectedAuditTrail.map((entry, idx) => (
+                        <div
+                          key={idx}
+                          className="flex flex-col gap-0.5 border-b border-slate-200/70 pb-1.5 last:border-b-0 last:pb-0 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4"
+                        >
+                          <span
+                            className={
+                              entry.tone === 'override'
+                                ? 'font-bold text-amber-800'
+                                : entry.tone === 'reject'
+                                ? 'font-bold text-rose-700'
+                                : 'text-slate-700'
+                            }
+                          >
+                            {entry.text}
+                          </span>
+                          <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                            {entry.time}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Tab-Specific Bottom Actions (Borang Lengkap CTA is in the top-right header) */}
+                {activeTab !== 'COMPLETED' && (
+                  <div className="mt-6 border-t border-slate-200 pt-4">
+                    {/* Tab 1: Tindakan Pegawai (Pending only — Admin Override Approve / Edit / Reject) */}
+                    {activeTab === 'OFFICER_ACTION' && selectedReq.status === 'Pending' && (
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-slate-600">
+                          Permohonan baharu menunggu tindakan Pegawai Stor. Ambil alih hanya jika perlu (lulus, ubah kuantiti, atau tolak).
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openOfficerOverrideModal(selectedReq)}
+                          className="shrink-0 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900 shadow-xs transition hover:bg-amber-100"
+                        >
+                          Override Tindakan Pegawai
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Tab 2: Pengesahan Pengguna */}
+                    {activeTab === 'USER_VERIFY' && selectedReq.status === 'Approved' && (
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-slate-600">
+                          Menunggu pemohon mengesahkan penerimaan fizikal. Ambil alih hanya jika barangan telah diambil tanpa klik pengesahan.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptOverrideReq(selectedReq);
+                            setReceiptOverrideReason('');
+                            setReceiptOverrideError('');
+                          }}
+                          className="shrink-0 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900 shadow-xs transition hover:bg-amber-100"
+                        >
+                          Override Pengesahan
+                        </button>
+                      </div>
+                    )}
+
+                    {activeTab === 'USER_VERIFY' && selectedReq.status === 'Received' && (
+                      <p className="text-xs font-medium text-emerald-700">
+                        Penerimaan telah disahkan pada {fmtDateTime(selectedReq.received_at)}.
+                      </p>
+                    )}
+
+                    {/* Tab 3: Belum Ada No. BPSI */}
+                    {activeTab === 'NEEDS_BPSI' && (
+                      <form onSubmit={handleSaveBpsi} className="space-y-3">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                          <div className="flex-1">
+                            <label
+                              htmlFor="bpsi-input"
+                              className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5138a1]"
+                            >
+                              No. BPSI (Dijana Automatik · Boleh Disunting)
+                            </label>
+                            <input
+                              id="bpsi-input"
+                              type="text"
+                              required
+                              value={bpsiInput}
+                              onChange={(e) => {
+                                setBpsiInput(e.target.value);
+                                setBpsiError('');
+                              }}
+                              placeholder="Contoh: BPSI/2026/00001"
+                              className="w-full rounded-xl border border-[#6d55b8] bg-white px-3.5 py-2.5 font-mono text-sm font-bold text-[#5138a1] outline-none focus:border-[#5138a1] focus:ring-2 focus:ring-[#e9d5ff]/50"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={savingBpsi}
+                            className="rounded-xl bg-[#5138a1] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#432b85] disabled:opacity-50"
+                          >
+                            {savingBpsi ? 'Menyimpan...' : 'Simpan No. BPSI'}
+                          </button>
+                        </div>
+                        {bpsiError && (
+                          <p role="alert" className="text-xs font-bold text-rose-600">
+                            {bpsiError}
+                          </p>
+                        )}
+                      </form>
+                    )}
+
+                    {/* Tab 5: Ditolak */}
+                    {activeTab === 'REJECTED' && (
+                      <p className="text-xs text-rose-700">
+                        Permohonan ini telah ditutup ({selectedReq.status === 'Cancelled' ? 'Dibatalkan' : 'Ditolak'}). Tiada tindakan lanjut diperlukan.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-40 max-w-md rounded-2xl border px-4 py-3 text-sm font-semibold shadow-xl ${
+            toast.type === 'ok'
+              ? 'border-[#6d55b8] bg-[#5138a1] text-white'
+              : 'border-rose-300 bg-rose-600 text-white'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      {/* Override Tindakan Pegawai Modal (Approve Full/Edited OR Reject) */}
+      {officerOverrideReq && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Override Tindakan Pegawai"
+        >
+          <form
+            onSubmit={handleConfirmOfficerOverride}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-[#e9d5ff] bg-white shadow-2xl"
+          >
+            <div className="border-b border-slate-200 px-6 py-4">
+              <h3 className="text-lg font-extrabold text-[#5138a1]">Override Tindakan Pegawai</h3>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Permohonan <span className="font-bold text-[#5138a1]">#{officerOverrideReq.id}</span> ·{' '}
+                {getRequesterName(officerOverrideReq)} ({getDeptDisplay(officerOverrideReq).full})
+              </p>
+
+              {/* Mode Switch: Approve vs Reject */}
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfficerOverrideMode('APPROVE');
+                    setOfficerOverrideError('');
+                  }}
+                  className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                    officerOverrideMode === 'APPROVE'
+                      ? 'border-[#5138a1] bg-[#5138a1] text-white shadow-xs'
+                      : 'border-slate-200 bg-white text-[#5138a1] hover:bg-slate-50'
+                  }`}
+                >
+                  Luluskan (Penuh / Ubah Kuantiti)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfficerOverrideMode('REJECT');
+                    setOfficerOverrideError('');
+                  }}
+                  className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                    officerOverrideMode === 'REJECT'
+                      ? 'border-rose-600 bg-rose-600 text-white shadow-xs'
+                      : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                  }`}
+                >
+                  Tolak Permohonan
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+              {officerOverrideMode === 'APPROVE' ? (
+                <>
+                  <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    Stok akan ditolak secara automatik melalui lejar <strong>KEW.PS-3</strong> berdasarkan kuantiti diluluskan di bawah, dan rekod override akan dicatat dalam audit log.
+                  </p>
+
+                  <div className="space-y-2.5">
+                    {officerOverrideLines.map((line) => {
+                      const isReduced = line.approved < line.requested;
+                      return (
+                        <div
+                          key={line.id}
+                          className={`rounded-xl border p-3 ${
+                            isReduced ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/50'
+                          }`}
+                        >
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#5138a1]">
+                                <span className="mr-1.5 font-mono text-[#6d55b8]">{line.code}</span>
+                                {line.name}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-500">
+                                Dimohon: <strong>{line.requested}</strong> {line.unit} · Baki stok semasa:{' '}
+                                <strong className={line.stock < line.requested ? 'text-rose-600' : 'text-slate-700'}>
+                                  {line.stock}
+                                </strong>
+                              </p>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className="text-[11px] font-bold text-slate-500">Lulus:</span>
+                              <button
+                                type="button"
+                                disabled={savingOfficerOverride || line.approved <= 0}
+                                onClick={() => setOverrideLineQty(line.id, line.approved - 1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#6d55b8]/50 bg-white font-bold text-[#5138a1] hover:bg-[#f5f3ff] disabled:opacity-40"
+                              >
+                                −
+                              </button>
+                              <input
+                                type="number"
+                                min={0}
+                                max={line.max}
+                                value={line.approved}
+                                disabled={savingOfficerOverride}
+                                onChange={(e) =>
+                                  setOverrideLineQty(line.id, parseInt(e.target.value || '0', 10))
+                                }
+                                className="h-8 w-16 rounded-lg border border-[#e9d5ff] bg-white text-center text-sm font-bold text-[#5138a1] focus:border-[#5138a1] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingOfficerOverride || line.approved >= line.max}
+                                onClick={() => setOverrideLineQty(line.id, line.approved + 1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#6d55b8]/50 bg-white font-bold text-[#5138a1] hover:bg-[#f5f3ff] disabled:opacity-40"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={line.note}
+                            disabled={savingOfficerOverride}
+                            onChange={(e) => setOverrideLineNote(line.id, e.target.value)}
+                            placeholder={
+                              isReduced
+                                ? 'Catatan pelarasan item ini (pilihan — guna Sebab Override jika kosong)'
+                                : 'Catatan item (pilihan)'
+                            }
+                            className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-[#5138a1] outline-none focus:border-[#6d55b8]"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                  Permohonan <strong>#{officerOverrideReq.id}</strong> akan <strong>ditolak sepenuhnya</strong> dan dipindahkan ke tab <strong>Ditolak</strong>. Tiada stok akan ditolak.
+                </p>
+              )}
+
+              <div>
+                <label
+                  htmlFor="officer-override-reason"
+                  className="mb-1 block text-xs font-bold uppercase text-[#5138a1]"
+                >
+                  {officerOverrideMode === 'APPROVE'
+                    ? 'Sebab Override Kelulusan (Wajib) *'
+                    : 'Sebab Penolakan & Override (Wajib) *'}
+                </label>
+                <textarea
+                  id="officer-override-reason"
+                  rows={3}
+                  required
+                  value={officerOverrideReason}
+                  onChange={(e) => {
+                    setOfficerOverrideReason(e.target.value);
+                    setOfficerOverrideError('');
+                  }}
+                  placeholder={
+                    officerOverrideMode === 'APPROVE'
+                      ? 'Contoh: Pegawai Stor bercuti kecemasan, permohonan diperlukan segera untuk operasi jabatan.'
+                      : 'Contoh: Stok tidak mencukupi / permohonan bertindih.'
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-[#5138a1] outline-none focus:border-[#5138a1] focus:ring-2 focus:ring-[#e9d5ff]/50"
+                />
+              </div>
+
+              {officerOverrideError && (
+                <p role="alert" className="text-xs font-bold text-rose-600">
+                  {officerOverrideError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-4">
+              <span className="text-xs text-slate-500">
+                {officerOverrideMode === 'APPROVE'
+                  ? `Jumlah diluluskan: ${overrideTotalApproved} unit${overrideIsPartial ? ' (Sebahagian)' : ' (Penuh)'}`
+                  : 'Keputusan: Tolak Permohonan'}
               </span>
-              <span className="rounded-lg border border-[#a3cef1] bg-[#e7ecef] px-2.5 py-1 font-mono text-xs font-semibold text-[#274c77]">
-                No. BPSI: {(bpsiInputs[previewReqId] ?? '').trim() || '(Belum Diisi)'}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingOfficerOverride}
+                  onClick={() => {
+                    setOfficerOverrideReq(null);
+                    setOfficerOverrideError('');
+                  }}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOfficerOverride}
+                  className={`rounded-xl px-5 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50 ${
+                    officerOverrideMode === 'REJECT'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-[#5138a1] hover:bg-[#432b85]'
+                  }`}
+                >
+                  {savingOfficerOverride
+                    ? 'Memproses...'
+                    : officerOverrideMode === 'REJECT'
+                    ? 'Sahkan Tolak (Override)'
+                    : overrideIsPartial
+                    ? 'Sahkan Lulus Sebahagian (Override)'
+                    : 'Sahkan Lulus Penuh (Override)'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Override Pengesahan Pemohon Confirmation Modal */}
+      {receiptOverrideReq && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Override Pengesahan Pemohon"
+        >
+          <form
+            onSubmit={handleConfirmReceiptOverride}
+            className="w-full max-w-lg rounded-2xl border border-[#e9d5ff] bg-white p-6 shadow-2xl"
+          >
+            <h3 className="text-lg font-extrabold text-[#5138a1]">Override Pengesahan Pemohon</h3>
+            <p className="mt-1 text-xs text-slate-600">
+              Permohonan <span className="font-bold text-[#5138a1]">#{receiptOverrideReq.id}</span> ·{' '}
+              {getRequesterName(receiptOverrideReq)} ({getDeptDisplay(receiptOverrideReq).full})
+            </p>
+            <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Tindakan ini akan menandakan semua item yang diluluskan sebagai <strong>telah diterima</strong> dan memindahkan permohonan ke tab <strong>Belum Ada No. BPSI</strong>. Nama anda, masa, dan sebab akan direkodkan dalam audit log.
+            </p>
+
+            <div className="mt-4">
+              <label htmlFor="override-reason" className="mb-1 block text-xs font-bold uppercase text-[#5138a1]">
+                Sebab Override (Wajib) *
+              </label>
+              <textarea
+                id="override-reason"
+                rows={3}
+                required
+                value={receiptOverrideReason}
+                onChange={(e) => {
+                  setReceiptOverrideReason(e.target.value);
+                  setReceiptOverrideError('');
+                }}
+                placeholder="Contoh: Pemohon telah mengambil stok fizikal di kaunter stor tetapi gagal klik pengesahan di aplikasi."
+                className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-[#5138a1] outline-none focus:border-[#5138a1] focus:ring-2 focus:ring-[#e9d5ff]/50"
+              />
+            </div>
+
+            {receiptOverrideError && (
+              <p role="alert" className="mt-2 text-xs font-bold text-rose-600">
+                {receiptOverrideError}
+              </p>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingReceiptOverride}
+                onClick={() => {
+                  setReceiptOverrideReq(null);
+                  setReceiptOverrideReason('');
+                  setReceiptOverrideError('');
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingReceiptOverride}
+                className="rounded-xl bg-[#5138a1] px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#432b85] disabled:opacity-50"
+              >
+                {savingReceiptOverride ? 'Memproses...' : 'Sahkan Override'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Official KEW.PS-8 A4 Form Preview & Print Modal */}
+      {previewReq && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col bg-[#5138a1]/80 p-3 backdrop-blur-sm sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pratonton Borang KEW.PS-8 #${previewReq.id}`}
+        >
+          <div className="mx-auto mb-3 flex w-full max-w-[297mm] flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e9d5ff] bg-white px-4 py-3 shadow-lg sm:px-5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-sm font-bold text-[#5138a1]">
+                Borang Permohonan Stok (KEW.PS-8) #{previewReq.id}
+              </span>
+              <span className="rounded-lg border border-[#e9d5ff] bg-[#f5f3ff] px-2.5 py-1 font-mono text-xs font-semibold text-[#5138a1]">
+                No. BPSI: {(previewReq.bpsi_no ?? '').trim() || '(Belum Diisi)'}
               </span>
             </div>
 
@@ -841,37 +1708,37 @@ export default function AdminKewps8Manager({ onSaved }: { onSaved?: () => void }
               <button
                 type="button"
                 disabled={loadingPreview || !previewHtml}
-                onClick={handlePrint}
-                className="rounded-xl bg-[#274c77] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1e3b5c] disabled:opacity-50"
+                onClick={handlePrintKewps8}
+                className="rounded-xl bg-[#5138a1] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#432b85] disabled:opacity-50"
               >
-                Cetak / Simpan PDF (A4 Landskap)
+                Cetak / Simpan PDF (A4)
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setPreviewReqId(null);
+                  setPreviewReq(null);
                   setPreviewHtml('');
                 }}
-                className="rounded-xl bg-[#e7ecef] px-4 py-2 text-xs font-bold text-[#274c77] hover:bg-[#a3cef1]/40"
+                className="rounded-xl bg-[#f5f3ff] px-4 py-2 text-xs font-bold text-[#5138a1] hover:bg-[#e9d5ff]/40"
               >
                 Tutup
               </button>
             </div>
           </div>
 
-          <div className="mx-auto w-full max-w-[297mm] flex-1 overflow-y-auto rounded-2xl bg-[#e7ecef] p-4">
+          <div className="mx-auto w-full max-w-[297mm] flex-1 overflow-auto rounded-2xl bg-[#f5f3ff] p-3 sm:p-4">
             {loadingPreview ? (
-              <div className="flex h-64 items-center justify-center text-sm font-semibold text-[#274c77]">
-                Menjana borang KEW.PS-8...
+              <div className="flex h-64 items-center justify-center text-sm font-semibold text-[#5138a1]">
+                Menjana borang rasmi KEW.PS-8...
               </div>
             ) : (
               <iframe
                 ref={frameRef}
-                title={`KEW.PS-8 #${previewReqId}`}
+                title={`KEW.PS-8 #${previewReq.id}`}
                 srcDoc={previewHtml}
                 onLoad={fitIframe}
                 style={{ height: frameHeight }}
-                className="mx-auto block w-full border-0 bg-white shadow-xl"
+                className="mx-auto block w-full min-w-[780px] border-0 bg-white shadow-xl"
               />
             )}
           </div>

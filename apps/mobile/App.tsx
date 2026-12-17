@@ -15,46 +15,69 @@ export default function App() {
   const [authScreen, setAuthScreen] = useState<'Login' | 'SignUp' | 'UpdatePassword'>('Login');
 
   useEffect(() => {
-    // 1. Exchange deep-link codes or apply tokens from implicit-flow links.
     const handleUrl = async (event: { url: string }) => {
-      if (event.url) {
-        const url = new URL(event.url);
-        const code = url.searchParams.get('code');
+      if (!event.url) return;
+      try {
+        const parsed = new URL(event.url);
+        const queryParams = parsed.searchParams;
+        const hashParams = new URLSearchParams(parsed.hash ? parsed.hash.slice(1) : '');
 
+        const type = queryParams.get('type') || hashParams.get('type');
+        const isRecoveryLink =
+          type === 'recovery' || event.url.toLowerCase().includes('reset-password');
+
+        const code = queryParams.get('code');
         if (code) {
-          await supabase.auth.exchangeCodeForSession(code);
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (!error && isRecoveryLink) {
+            setAuthScreen('UpdatePassword');
+          }
           return;
         }
 
-        const params = new URLSearchParams(url.hash.slice(1));
-        const access_token = params.get('access_token');
-        const refresh_token = params.get('refresh_token');
-        if (access_token && refresh_token) {
-          await supabase.auth.setSession({ access_token, refresh_token });
+        const tokenHash = queryParams.get('token_hash') || hashParams.get('token_hash');
+        if (tokenHash && type === 'recovery') {
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: tokenHash,
+            type: 'recovery',
+          });
+          if (!error) {
+            setAuthScreen('UpdatePassword');
+          }
+          return;
         }
+
+        const access_token = hashParams.get('access_token') || queryParams.get('access_token');
+        const refresh_token = hashParams.get('refresh_token') || queryParams.get('refresh_token');
+        if (access_token && refresh_token) {
+          const { error } = await supabase.auth.setSession({ access_token, refresh_token });
+          if (!error && isRecoveryLink) {
+            setAuthScreen('UpdatePassword');
+          }
+        }
+      } catch {
+        // Ignore malformed deep links
       }
     };
 
-    // Catch the URL if the app was completely closed
     Linking.getInitialURL().then((url) => {
       if (url) handleUrl({ url });
     });
-    
-    // Catch the URL if the app was already open in the background
+
     const urlSubscription = Linking.addEventListener('url', handleUrl);
 
-    // 2. Standard session setup
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setLoading(false);
     });
 
-    // 3. Listen for the 'PASSWORD_RECOVERY' event triggered by the URL
     const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
       if (event === 'PASSWORD_RECOVERY') {
         setAuthScreen('UpdatePassword');
-      } else {
+      } else if (event === 'SIGNED_IN') {
+        setAuthScreen('Login');
+      } else if (event === 'SIGNED_OUT') {
         setAuthScreen('Login');
       }
     });
@@ -65,12 +88,27 @@ export default function App() {
     };
   }, []);
 
-  if (loading) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f4effc' }}><ActivityIndicator size="large" color="#5138a1" /></View>;
+  if (loading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f4effc' }}>
+        <ActivityIndicator size="large" color="#5138a1" />
+      </View>
+    );
+  }
 
   if (!session || authScreen === 'UpdatePassword') {
-    if (authScreen === 'UpdatePassword') return <UpdatePasswordScreen onComplete={() => setAuthScreen('Login')} />;
-    if (authScreen === 'SignUp') return <SignUpScreen onBack={() => setAuthScreen('Login')} />;
-    return <LoginScreen onNavigateToSignUp={() => setAuthScreen('SignUp')} />;
+    if (authScreen === 'UpdatePassword') {
+      return <UpdatePasswordScreen onComplete={() => setAuthScreen('Login')} />;
+    }
+    if (authScreen === 'SignUp') {
+      return <SignUpScreen onBack={() => setAuthScreen('Login')} />;
+    }
+    return (
+      <LoginScreen
+        onNavigateToSignUp={() => setAuthScreen('SignUp')}
+        onRecoveryVerified={() => setAuthScreen('UpdatePassword')}
+      />
+    );
   }
 
   return <MainLayout />;

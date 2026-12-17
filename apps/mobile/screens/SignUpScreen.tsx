@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
-import { StyleSheet, View, TextInput, TouchableOpacity, Text, Image, KeyboardAvoidingView, Platform, ScrollView, Modal, type ImageStyle, type StyleProp } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, View, TextInput, TouchableOpacity, Text, Image, KeyboardAvoidingView, Platform, ScrollView, Alert, Modal, type ImageStyle, type StyleProp } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 
-// Added TLK and MAINCOM here
+// Fallback department list synced with public.departments (id 1..16)
 export const DEPARTMENTS = [
   { id: 1, name: 'UNIT PERHUBUNGAN AWAM DAN PEMBANGUNAN MASYARAKAT', short: 'UPA' },
   { id: 2, name: 'UNIT UNDANG-UNDANG', short: 'UU' },
@@ -19,7 +19,8 @@ export const DEPARTMENTS = [
   { id: 12, name: 'JABATAN KEJURUTERAAN DAN KAWALAN BANGUNAN', short: 'JKB' },
   { id: 13, name: 'JABATAN KESIHATAN AWAM DAN PERKHIDMATAN PERBANDARAN', short: 'JKAPP' },
   { id: 14, name: 'CAWANGAN BUKIT FRASER', short: 'BF' },
-  { id: 15, name: 'TEMPAT LETAK KERETA', short: 'TLK' }
+  { id: 15, name: 'TEMPAT LETAK KERETA', short: 'TLK' },
+  { id: 16, name: 'MAINCOM SERVICES', short: 'MAINCOM SERVICES' },
 ];
 
 export default function SignUpScreen({ onBack }: { onBack: () => void }) {
@@ -31,54 +32,94 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
   const [confirmPassword, setConfirmPassword] = useState('');
   
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showDeptModal, setShowDeptModal] = useState(false);
-  
+  const [departments, setDepartments] = useState(DEPARTMENTS);
+
   // New visual error state
   const [errorMsg, setErrorMsg] = useState('');
 
+  useEffect(() => {
+    supabase
+      .from('departments')
+      .select('id, name, department_code')
+      .order('id', { ascending: true })
+      .then(({ data }) => {
+        if (data && data.length > 0) {
+          setDepartments(
+            data.map((d: any) => ({
+              id: d.id,
+              name: d.name,
+              short: d.department_code || d.name,
+            }))
+          );
+        }
+      });
+  }, []);
+
   async function handleSignUp() {
     setErrorMsg(''); // Clear old errors
-    
-    if (!name || !jawatan || !deptId || !email || !password || !confirmPassword) {
+
+    if (!name.trim() || !jawatan.trim() || !deptId || !email.trim() || !password || !confirmPassword) {
       return setErrorMsg('Sila isi semua maklumat.');
+    }
+    if (password.length < 6) {
+      return setErrorMsg('Kata laluan mesti sekurang-kurangnya 6 aksara.');
     }
     if (password !== confirmPassword) {
       return setErrorMsg('Kata laluan tidak sepadan.');
     }
 
     setLoading(true);
-    
-    // 1. Create Auth Account
-    const { data: authData, error: authError } = await supabase.auth.signUp({ email, password });
-    
+
+    // Create Auth Account with metadata so Postgres trigger handle_new_auth_user
+    // automatically inserts the public.users profile without duplicate-key conflict.
+    const { data: authData, error: authError } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: {
+          full_name: name.trim(),
+          jawatan: jawatan.trim(),
+          department_id: String(deptId),
+        },
+      },
+    });
+
     if (authError) {
       setLoading(false);
       return setErrorMsg(authError.message);
     }
 
     if (authData.user) {
-      // 2. Insert into public.users table (Auto-forced to 'User' role)
-      const { error: dbError } = await supabase.from('users').insert([{
-        id: authData.user.id,
-        full_name: name,
-        jawatan: jawatan,
-        department_id: deptId,
-        role: 'User', // <-- Forces every new account to be a normal user
-        avatar: 'default'
-      }]);
-
-      if (dbError) {
-        setErrorMsg('Ralat Pangkalan Data: ' + dbError.message);
-      } else {
-        alert('Pendaftaran Berjaya! Sila log masuk.');
-        onBack();
+      if (authData.session) {
+        // Session is already active; App.tsx onAuthStateChange will route straight to MainLayout (Home)
+        setLoading(false);
+        return;
       }
+
+      // If no session was returned automatically, try signing in directly so the user lands on Home
+      const { data: signInData } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (signInData?.session) {
+        setLoading(false);
+        return;
+      }
+
+      Alert.alert(
+        'Pendaftaran Berjaya',
+        'Akaun anda telah didaftarkan. Sila log masuk untuk ke Halaman Utama.',
+        [{ text: 'OK', onPress: onBack }]
+      );
     }
     setLoading(false);
   }
 
-  const selectedDept = DEPARTMENTS.find(d => d.id === deptId);
+  const selectedDept = departments.find(d => d.id === deptId);
 
   return (
     <View style={styles.container}>
@@ -127,14 +168,17 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
             <View style={styles.inputContainer}>
               <Feather name="lock" size={20} color="#9ca3af" style={styles.inputIcon} />
               <TextInput style={styles.input} placeholder="Kata Laluan" placeholderTextColor="#9ca3af" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                 <Feather name={showPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
               </TouchableOpacity>
             </View>
 
             <View style={styles.inputContainer}>
               <Feather name="check-circle" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="Sahkan Kata Laluan" placeholderTextColor="#9ca3af" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showPassword} autoCapitalize="none" />
+              <TextInput style={styles.input} placeholder="Sahkan Kata Laluan" placeholderTextColor="#9ca3af" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showConfirmPassword} autoCapitalize="none" />
+              <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Feather name={showConfirmPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
+              </TouchableOpacity>
             </View>
 
             <TouchableOpacity style={styles.loginButton} onPress={handleSignUp} disabled={loading}>
@@ -152,7 +196,7 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
               <TouchableOpacity onPress={() => setShowDeptModal(false)}><Feather name="x" size={24} color="#1f2937" /></TouchableOpacity>
             </View>
             <ScrollView style={styles.deptScroll}>
-              {DEPARTMENTS.map(dept => (
+              {departments.map(dept => (
                 <TouchableOpacity key={dept.id} style={styles.deptItem} onPress={() => { setDeptId(dept.id); setShowDeptModal(false); }}>
                   <Text style={styles.deptShort}>{dept.short}</Text>
                   <Text style={styles.deptName}>{dept.name}</Text>

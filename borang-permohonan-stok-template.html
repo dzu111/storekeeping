@@ -1,0 +1,188 @@
+<!doctype html>
+<!--
+============================================================
+TEMPLATE FOR AI ASSISTANTS: admin page "Borang Permohonan Stok" (KEW.PS-8)
+============================================================
+TASK: Rebuild this page inside the existing storekeeping system
+(Next.js officer/admin dashboard + Supabase), using this file as the
+reference for layout and behaviour. Read the existing code first and
+reuse its sidebar, auth, data client and design tokens.
+
+PLACEMENT: a sidebar item "Borang Permohonan Stok". The other sidebar
+items here are placeholders: do not create them.
+
+LAYOUT (every tab): title + search, tab buttons on top, then a split view:
+list on the left (oldest first), detail of the selected record on the right
+with a progress bar and the actions.
+
+ROLES: users and officers have their own screens. The admin supervises.
+TABS (see TABS below)
+ 1 Permohonan Pengguna : waiting for officer. Admin may OVERRIDE approval.
+ 2 Tindakan Pegawai    : history of approval decisions. Read only.
+ 3 Pengesahan Pengguna : waiting for user receipt (admin may OVERRIDE),
+                         with a filter for already verified.
+ 4 Belum Ada No. BPSI  : admin's own task.
+ 5 Borang Lengkap      : view and print.
+
+RULES
+ - An override needs a reason and a confirmation, and records who, when, why.
+ - No. BPSI: required and unique (also enforce in the database).
+ - After an action, select the next record. Keyboard: up/down arrows.
+ - Interface text is Malay. Must work on mobile.
+
+DATA (sample only; map to the real tables, do not invent columns unasked)
+ { id, nama, jabatan, item, unit, minta, lulus, status, hari, bpsi, log[] }
+ status: "pegawai" -> "terima" -> "bpsi" -> "lengkap", or "ditolak"
+ "hari" = age of the request in days. log = audit trail.
+ Undo here is in-memory; in the real system only offer it if the
+ server can reverse the change safely.
+============================================================
+-->
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Borang Permohonan Stok</title>
+<style>
+/* ---------- tokens ---------- */
+:root{color-scheme:light;--bg:#eef2f5;--card:#fff;--ink:#16263a;--mute:#5a6b80;--line:#d7e0ea;--pri:#284b78;--onpri:#fff;--soft:#e5eef8;--warn:#854500;--warnbg:#fdefc8;--bad:#a5132f;--badbg:#fde5e9}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f151d;--card:#18212d;--ink:#e6edf5;--mute:#98a8bb;--line:#2b3848;--pri:#8fb8ee;--onpri:#0c1b30;--soft:#213147;--warn:#ffcf70;--warnbg:#3d2e0d;--bad:#ff9dac;--badbg:#45192a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+button,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 12px;max-width:100%}
+button{cursor:pointer;font-weight:600}.p{background:var(--pri);border-color:var(--pri);color:var(--onpri)}.d{color:var(--bad)}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+/* ---------- sidebar ---------- */
+aside{background:var(--card);border-right:1px solid var(--line);padding:18px 12px}
+aside b{display:block;padding:0 10px 16px}aside span{display:block;padding:9px 10px;border-radius:10px;color:var(--mute)}
+aside .on{background:var(--pri);color:var(--onpri);font-weight:600}
+/* ---------- header and tabs ---------- */
+main{padding:24px}h1{margin:0;font-size:24px}h2{margin:10px 0 4px}
+.top{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+nav{display:flex;gap:4px;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:5px;margin:18px 0 12px}
+nav button{flex:1;white-space:nowrap;border:0}nav button.on{background:var(--pri);color:var(--onpri)}
+nav i{font-style:normal;font-size:12px;margin-left:6px;padding:1px 7px;border-radius:99px;background:var(--soft);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.m{color:var(--mute);font-size:13px}
+/* ---------- split view ---------- */
+.split{display:grid;grid-template-columns:330px minmax(0,1fr);gap:14px;align-items:start;margin-top:12px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.list{padding:6px;max-height:68vh;overflow:auto}
+.item{display:block;width:100%;text-align:left;border:0;font-weight:400}.item.on{background:var(--soft)}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--soft);color:var(--pri)}
+.w{background:var(--warnbg);color:var(--warn)}.r{background:var(--badbg);color:var(--bad)}
+.steps{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:18px 0;font-size:12px}
+.steps span{border-top:4px solid var(--line);padding-top:5px;color:var(--mute)}.steps .y{border-color:var(--pri);color:var(--ink)}
+dl{display:grid;grid-template-columns:140px 1fr;gap:6px;margin:14px 0}dt{color:var(--mute)}dd{margin:0}
+textarea{width:100%}
+dialog{width:min(600px,94vw);border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink)}dialog::backdrop{background:#0007}
+#toast{position:fixed;bottom:16px;right:16px;display:none;gap:10px;align-items:center}
+@media(max-width:800px){body{display:block}aside{display:flex;overflow-x:auto;padding:8px}aside b{display:none}aside span{white-space:nowrap}main{padding:14px}.split{grid-template-columns:1fr}.list{max-height:230px}}
+@media print{body{display:block;background:#fff}body>:not(dialog){display:none}dialog{position:static;border:0;color:#000;background:#fff}dialog button{display:none}dt{color:#000}}
+</style>
+</head>
+<body>
+<aside><b>Stor Pusat</b><span>Utama</span><span>Stok</span><span class="on" aria-current="page">Borang Permohonan Stok</span><span>Tetapan</span></aside>
+<main>
+  <div class="top"><h1>Borang Permohonan Stok</h1><input id="q" type="search" placeholder="Cari ID, nama, item, No. BPSI" aria-label="Cari"></div>
+  <nav id="tabs"></nav>
+  <div id="view"></div>
+</main>
+<div id="toast" class="box" role="status"></div>
+<dialog id="dlg"></dialog>
+
+<script>
+/* ---------- 1. SAMPLE DATA (replace with Supabase queries) ---------- */
+const S=['pegawai','pegawai','pegawai','terima','terima','terima','bpsi','bpsi','bpsi','bpsi','lengkap','lengkap','ditolak'];
+const N=['Aina Rahman|JPPH','Faiz Hakimi|JP','Siti Mariam|UPA','Kumar Raj|JPPH','Lee Wei Ming|JP'];
+const G=['Kertas A4|rim','Toner pencetak|unit','Fail kulit keras|keping','Pen mata bulat|kotak'];
+let data=S.map((status,i)=>{const[nama,jabatan]=N[i%5].split('|'),[item,unit]=G[i%4].split('|'),minta=2+i*3%9,done=status=='bpsi'||status=='lengkap';
+  return{id:40-i,nama,jabatan,item,unit,minta,lulus:status=='pegawai'||status=='ditolak'?null:i==7?minta-1:minta,status,hari:(i*2)%7,bpsi:status=='lengkap'?'BPSI/2026/0000'+(i-9):'',log:done?['Diluluskan oleh pegawai','Diterima oleh pemohon']:status=='terima'?['Diluluskan oleh pegawai']:status=='ditolak'?['Ditolak oleh pegawai']:[]}});
+
+/* ---------- 2. TAB DEFINITIONS (edit tabs here) ---------- */
+const decided=r=>r.status!='pegawai';
+const TABS=[
+  {label:'Permohonan Pengguna',has:r=>r.status=='pegawai',step:1},
+  {label:'Tindakan Pegawai',has:decided,chips:{Semua:decided,'Lulus penuh':r=>r.lulus==r.minta,Diubahsuai:r=>r.lulus!==null&&r.lulus<r.minta,Ditolak:r=>r.status=='ditolak'}},
+  {label:'Pengesahan Pengguna',has:r=>r.status=='terima',chips:{Menunggu:r=>r.status=='terima','Telah disahkan':r=>r.status=='bpsi'||r.status=='lengkap'}},
+  {label:'Belum Ada No. BPSI',has:r=>r.status=='bpsi'},
+  {label:'Borang Lengkap',has:r=>r.status=='lengkap'}
+];
+const LABEL={pegawai:'Menunggu pegawai',terima:'Menunggu pemohon',bpsi:'Perlu No. BPSI',lengkap:'Lengkap',ditolak:'Ditolak'};
+const STEP={pegawai:1,terima:2,bpsi:3,lengkap:5,ditolak:1};
+
+/* ---------- 3. STATE AND HELPERS ---------- */
+let tab=0,chip=null,sel=null,undo=null,timer;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const nextNo=()=>'BPSI/2026/'+String(Math.max(0,...data.map(r=>+r.bpsi.split('/')[2]||0))+1).padStart(5,'0');
+const tag=r=>`<span class="tag ${r.status=='ditolak'?'r':r.status=='lengkap'?'':'w'}">${LABEL[r.status]}</span>`;
+const age=r=>r.hari?r.hari+' hari lalu':'Hari ini';
+const rows=()=>{const t=TABS[tab],f=t.chips?t.chips[chip||Object.keys(t.chips)[0]]:t.has,q=$('#q').value.toLowerCase();
+  return data.filter(r=>f(r)&&`#${r.id} ${r.nama} ${r.jabatan} ${r.item} ${r.bpsi}`.toLowerCase().includes(q)).sort((a,b)=>b.hari-a.hari||a.id-b.id)};
+
+/* ---------- 4. ACTIONS SHOWN IN THE DETAIL PANEL ---------- */
+function actions(r){
+  if(tab==1)return'';
+  if(r.status=='pegawai')return`<p class="m">Tugas pegawai. Ambil alih hanya jika perlu.</p><button data-a="ovr">Override kelulusan</button>`;
+  if(r.status=='terima')return`<p class="m">Tugas pemohon. Ambil alih hanya jika perlu.</p><button data-a="ovr">Override pengesahan</button>`;
+  if(r.status=='bpsi')return`<form id="bpsi" class="row"><label>No. BPSI <input id="no" value="${nextNo()}" required></label><button class="p">Simpan No. BPSI</button></form>`;
+  if(r.status=='lengkap')return`<button class="p" data-a="form">Lihat dan cetak borang</button>`;
+  return'';
+}
+
+/* ---------- 5. RENDER ---------- */
+function render(){
+  $('#tabs').innerHTML=TABS.map((t,i)=>`<button class="${i==tab?'on':''}" data-tab="${i}">${t.label}<i>${data.filter(t.has).length}</i></button>`).join('');
+  const t=TABS[tab],list=rows(),r=list.find(x=>x.id==sel)||list[0];sel=r?.id;
+  const chips=t.chips?`<div class="row">${Object.keys(t.chips).map((c,i)=>`<button class="${c==chip||(!chip&&!i)?'p':''}" data-chip="${c}">${c}</button>`).join('')}</div>`:'';
+  $('#view').innerHTML=chips+(r?`<div class="split">
+    <div class="box list">${list.map(x=>`<button class="item ${x.id==sel?'on':''}" data-id="${x.id}"><b>${x.nama}</b> <span class="m">#${x.id}</span><div>${x.minta} ${x.unit} ${x.item}</div><div class="m">${x.jabatan}, ${age(x)}</div></button>`).join('')}</div>
+    <section class="box">${tag(r)} ${r.hari>3&&r.status!='lengkap'&&r.status!='ditolak'?'<span class="tag r">Lewat</span>':''}
+      <h2>${r.item}</h2><div class="m">Permohonan #${r.id}</div>
+      <div class="steps">${['Mohon','Lulus','Terima','No. BPSI','Lengkap'].map((s,i)=>`<span class="${i<STEP[r.status]?'y':''}">${s}</span>`).join('')}</div>
+      <dl><dt>Pemohon</dt><dd>${r.nama}, ${r.jabatan}</dd><dt>Kuantiti dimohon</dt><dd>${r.minta} ${r.unit}</dd><dt>Kuantiti diluluskan</dt><dd>${r.lulus??'Belum ada'}</dd><dt>Rekod tindakan</dt><dd>${r.log.map(esc).join('<br>')||'Belum ada'}</dd></dl>
+      ${actions(r)}</section></div>`:'<div class="box" style="margin-top:12px">Tiada rekod. Tukar tab atau kosongkan carian.</div>');
+}
+function change(msg,fn){undo=JSON.stringify(data);const list=rows(),i=list.findIndex(x=>x.id==sel),next=list[i+1]||list[i-1];fn();sel=next?.id;render();
+  $('#toast').innerHTML=`<span>${esc(msg)}</span><button data-a="undo">Buat asal</button>`;$('#toast').style.display='flex';clearTimeout(timer);timer=setTimeout(()=>$('#toast').style.display='none',6000)}
+
+/* ---------- 6. DIALOGS ---------- */
+const open=html=>{$('#dlg').innerHTML=html;$('#dlg').showModal()};
+function override(r){
+  const approve=r.status=='pegawai';
+  open(`<form id="ovr"><h2>Override ${approve?'kelulusan pegawai':'pengesahan pemohon'}</h2><p>#${r.id}, ${r.nama}, ${r.minta} ${r.unit} ${r.item}</p>
+  ${approve?`<p><label>Kuantiti diluluskan (0 = tolak) <input id="qty" type="number" min="0" max="${r.minta}" value="${r.minta}" required></label></p>`:''}
+  <p><label>Sebab (wajib)<textarea id="why" rows="3" required></textarea></label></p>
+  <div class="row"><button class="p">Sahkan override</button><button type="button" data-a="close">Batal</button></div></form>`);
+}
+function preview(r){
+  open(`<h2>KEW.PS-8: ${r.bpsi}</h2><p>Pratonton contoh. Gantikan dengan susun atur borang rasmi.</p><dl><dt>Pemohon</dt><dd>${r.nama}, ${r.jabatan}</dd><dt>Item</dt><dd>${r.item}</dd><dt>Dimohon</dt><dd>${r.minta} ${r.unit}</dd><dt>Diluluskan</dt><dd>${r.lulus} ${r.unit}</dd><dt>Rekod</dt><dd>${r.log.map(esc).join('<br>')}</dd></dl><div class="row"><button class="p" data-a="print">Cetak</button><button data-a="close">Tutup</button></div>`);
+}
+
+/* ---------- 7. EVENTS ---------- */
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,r=data.find(x=>x.id==sel);
+  if(d.tab){tab=+d.tab;chip=sel=null;render()}
+  else if(d.chip){chip=d.chip;sel=null;render()}
+  else if(d.id){sel=+d.id;render()}
+  else if(d.a=='ovr')override(r);
+  else if(d.a=='form')preview(r);
+  else if(d.a=='close')$('#dlg').close();
+  else if(d.a=='print')window.print();
+  else if(d.a=='undo'){data=JSON.parse(undo);$('#toast').style.display='none';render()}
+});
+document.addEventListener('submit',e=>{e.preventDefault();const r=data.find(x=>x.id==sel);
+  if(e.target.id=='bpsi'){const no=$('#no').value.trim(),dup=data.some(x=>x.bpsi.toLowerCase()==no.toLowerCase());
+    if(!no||dup){$('#no').setCustomValidity(dup?'No. BPSI ini sudah digunakan':'Masukkan No. BPSI');$('#no').reportValidity();return}
+    change(`#${r.id} lengkap: ${no}`,()=>{r.bpsi=no;r.status='lengkap';r.log.push('No. BPSI dimasukkan oleh admin')})}
+  if(e.target.id=='ovr'){const why=$('#why').value.trim();if(!why)return $('#why').focus();
+    const approve=r.status=='pegawai',q=approve?+$('#qty').value:null;$('#dlg').close();
+    change(`Override direkodkan untuk #${r.id}`,()=>{
+      if(approve){r.lulus=q||null;r.status=q?'terima':'ditolak'}else r.status='bpsi';
+      r.log.push(`OVERRIDE ADMIN (${approve?(q?'lulus '+q:'tolak'):'sahkan terima'}), ${new Date().toLocaleString('ms-MY')}: ${why}`)})}
+});
+document.addEventListener('input',e=>{if(e.target.id=='q')render();if(e.target.id=='no')e.target.setCustomValidity('')});
+document.addEventListener('keydown',e=>{if($('#dlg').open||/INPUT|TEXTAREA/.test(e.target.tagName)||!/^Arrow(Up|Down)$/.test(e.key))return;e.preventDefault();
+  const list=rows(),n=list[list.findIndex(x=>x.id==sel)+(e.key=='ArrowDown'?1:-1)];if(n){sel=n.id;render();$('.item.on').scrollIntoView({block:'nearest'})}});
+render();
+</script>
+</body>
+</html>

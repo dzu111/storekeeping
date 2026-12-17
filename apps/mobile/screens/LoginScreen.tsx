@@ -1,50 +1,121 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, TextInput, TouchableOpacity, Text, Image, KeyboardAvoidingView, Platform, Modal, Alert } from 'react-native';
+import {
+  StyleSheet,
+  View,
+  TextInput,
+  TouchableOpacity,
+  Text,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Modal,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 
-export default function LoginScreen({ onNavigateToSignUp }: { onNavigateToSignUp: () => void }) {
+export default function LoginScreen({
+  onNavigateToSignUp,
+  onRecoveryVerified,
+}: {
+  onNavigateToSignUp: () => void;
+  onRecoveryVerified?: () => void;
+}) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Forgot Password States
+  // Forgot Password States (Step 1: email, Step 2: link or OTP code)
   const [showResetModal, setShowResetModal] = useState(false);
+  const [resetStep, setResetStep] = useState<'EMAIL' | 'VERIFY'>('EMAIL');
   const [resetEmail, setResetEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [resetInfo, setResetInfo] = useState('');
 
   async function signInWithEmail() {
-    setErrorMsg(''); 
-    if (!email || !password) return setErrorMsg('Sila isi e-mel dan kata laluan.');
+    setErrorMsg('');
+    if (!email.trim() || !password) return setErrorMsg('Sila isi e-mel dan kata laluan.');
 
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+
     if (error) {
       setErrorMsg('E-mel atau Kata Laluan salah.');
     }
     setLoading(false);
   }
 
-  async function handleResetPassword() {
-    if (!resetEmail) {
-      Alert.alert('Ralat', 'Sila masukkan e-mel anda.');
+  function openResetModal() {
+    setResetEmail(email.trim());
+    setOtpCode('');
+    setResetError('');
+    setResetInfo('');
+    setResetStep('EMAIL');
+    setShowResetModal(true);
+  }
+
+  function closeResetModal() {
+    setShowResetModal(false);
+    setResetError('');
+    setResetInfo('');
+    setOtpCode('');
+    setResetStep('EMAIL');
+  }
+
+  async function handleSendResetEmail() {
+    setResetError('');
+    setResetInfo('');
+    const targetEmail = resetEmail.trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setResetError('Sila masukkan alamat e-mel yang sah.');
       return;
     }
+
+    // Optimistic: move to the code step immediately; email is sent in background.
+    setResetStep('VERIFY');
+    setResetInfo('Kod pemulihan sedang dihantar ke e-mel anda. Masukkan kod tersebut di bawah.');
+
+    const { error } = await supabase.auth.resetPasswordForEmail(targetEmail);
+
+    if (error) {
+      setResetStep('EMAIL');
+      setResetInfo('');
+      setResetError(error.message);
+    } else {
+      setResetInfo('Kod pemulihan telah dihantar ke e-mel anda. Masukkan kod tersebut di bawah.');
+    }
+  }
+
+  async function handleVerifyRecoveryOtp() {
+    setResetError('');
+    const targetEmail = resetEmail.trim();
+    const token = otpCode.trim();
+    if (!token) {
+      setResetError('Sila masukkan kod pemulihan (OTP) daripada e-mel anda.');
+      return;
+    }
+
     setResetLoading(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(resetEmail);
+    const { error } = await supabase.auth.verifyOtp({
+      email: targetEmail,
+      token,
+      type: 'recovery',
+    });
     setResetLoading(false);
 
     if (error) {
-      Alert.alert('Ralat', error.message);
-    } else {
-      Alert.alert('Berjaya', 'Pautan untuk menetapkan semula kata laluan telah dihantar ke e-mel anda.');
-      setShowResetModal(false);
-      setResetEmail('');
+      setResetError(error.message || 'Kod pemulihan tidak sah atau telah tamat tempoh.');
+      return;
     }
+
+    closeResetModal();
+    onRecoveryVerified?.();
   }
 
   return (
@@ -52,9 +123,12 @@ export default function LoginScreen({ onNavigateToSignUp }: { onNavigateToSignUp
       <Image source={require('../assets/bg-login-2.png')} style={styles.backgroundImage} resizeMode="cover" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardContainer}>
         <View style={styles.glassCard}>
-          
           <View style={styles.logoContainer}>
-            <View style={styles.iconCircle}><Feather name="shopping-cart" size={32} color="#5138a1" /></View>
+            <Image
+              source={require('../assets/logo-mdr.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
             <Text style={styles.title}>Sistem Stor MDR</Text>
             <Text style={styles.subtitle}>Majlis Daerah Raub</Text>
           </View>
@@ -68,19 +142,35 @@ export default function LoginScreen({ onNavigateToSignUp }: { onNavigateToSignUp
 
           <View style={styles.inputContainer}>
             <Feather name="user" size={20} color="#9ca3af" style={styles.inputIcon} />
-            <TextInput style={styles.input} placeholder="E-mel (Sistem)" placeholderTextColor="#9ca3af" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
+            <TextInput
+              style={styles.input}
+              placeholder="E-mel (Sistem)"
+              placeholderTextColor="#9ca3af"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
           </View>
 
           <View style={styles.inputContainer}>
             <Feather name="lock" size={20} color="#9ca3af" style={styles.inputIcon} />
-            <TextInput style={styles.input} placeholder="Kata Laluan" placeholderTextColor="#9ca3af" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" />
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
-              <Feather name={showPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
+            <TextInput
+              style={styles.input}
+              placeholder="Kata Laluan"
+              placeholderTextColor="#9ca3af"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+            />
+            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Feather name={showPassword ? 'eye' : 'eye-off'} size={20} color="#9ca3af" />
             </TouchableOpacity>
           </View>
 
           {/* Forgot Password Link */}
-          <TouchableOpacity style={styles.forgotPasswordWrap} onPress={() => setShowResetModal(true)}>
+          <TouchableOpacity style={styles.forgotPasswordWrap} onPress={openResetModal}>
             <Text style={styles.forgotPasswordText}>Lupa Kata Laluan?</Text>
           </TouchableOpacity>
 
@@ -90,41 +180,125 @@ export default function LoginScreen({ onNavigateToSignUp }: { onNavigateToSignUp
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.signupWrap} onPress={onNavigateToSignUp}>
-            <Text style={styles.signupText}>Belum ada akaun? <Text style={styles.signupBold}>Daftar Pengguna</Text></Text>
+            <Text style={styles.signupText}>
+              Belum ada akaun? <Text style={styles.signupBold}>Daftar Pengguna</Text>
+            </Text>
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
 
       {/* Forgot Password Modal */}
       <Modal visible={showResetModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Lupa Kata Laluan?</Text>
-              <TouchableOpacity onPress={() => setShowResetModal(false)}>
+              <Text style={styles.modalTitle}>
+                {resetStep === 'EMAIL' ? 'Lupa Kata Laluan?' : 'Sahkan Pemulihan'}
+              </Text>
+              <TouchableOpacity onPress={closeResetModal}>
                 <Feather name="x" size={24} color="#6b7280" />
               </TouchableOpacity>
             </View>
-            
-            <Text style={styles.modalSubtitle}>
-              Masukkan e-mel yang didaftarkan. Kami akan menghantar pautan untuk menetapkan semula kata laluan anda.
-            </Text>
 
-            <View style={[styles.inputContainer, { marginBottom: 24 }]}>
-              <Feather name="mail" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="E-mel anda" placeholderTextColor="#9ca3af" value={resetEmail} onChangeText={setResetEmail} autoCapitalize="none" keyboardType="email-address" />
-            </View>
+            {resetError !== '' && (
+              <View style={styles.errorBox}>
+                <Feather name="alert-circle" size={16} color="#ef4444" />
+                <Text style={styles.errorText}>{resetError}</Text>
+              </View>
+            )}
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={() => setShowResetModal(false)}>
-                <Text style={styles.cancelText}>Batal</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalButton, styles.submitButton]} onPress={handleResetPassword} disabled={resetLoading}>
-                <Text style={styles.submitText}>{resetLoading ? 'Menghantar...' : 'Hantar Pautan'}</Text>
-              </TouchableOpacity>
-            </View>
+            {resetInfo !== '' && (
+              <View style={styles.infoBox}>
+                <Feather name="check-circle" size={16} color="#16a34a" />
+                <Text style={styles.infoText}>{resetInfo}</Text>
+              </View>
+            )}
+
+            {resetStep === 'EMAIL' ? (
+              <>
+                <Text style={styles.modalSubtitle}>
+                  Masukkan e-mel yang didaftarkan. Kami akan menghantar kod pemulihan (OTP) untuk menetapkan semula kata laluan anda.
+                </Text>
+
+                <View style={[styles.inputContainer, { marginBottom: 20 }]}>
+                  <Feather name="mail" size={20} color="#9ca3af" style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="E-mel anda"
+                    placeholderTextColor="#9ca3af"
+                    value={resetEmail}
+                    onChangeText={setResetEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                  />
+                </View>
+
+                <View style={styles.modalActions}>
+                  <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={closeResetModal}>
+                    <Text style={styles.cancelText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.modalButton, styles.submitButton]}
+                    onPress={handleSendResetEmail}
+                    disabled={resetLoading}
+                  >
+                    <Text style={styles.submitText}>
+                      {resetLoading ? 'Menghantar...' : 'Hantar E-mel'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={[styles.inputContainer, { marginBottom: 12 }]}>
+                  <Feather name="key" size={20} color="#9ca3af" style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Masukkan kod OTP (cth: 123456)"
+                    placeholderTextColor="#9ca3af"
+                    value={otpCode}
+                    onChangeText={setOtpCode}
+                    keyboardType="number-pad"
+                    autoCapitalize="none"
+                  />
+                </View>
+
+                <TouchableOpacity
+                  onPress={handleSendResetEmail}
+                  disabled={resetLoading}
+                  style={{ alignSelf: 'flex-start', marginBottom: 20 }}
+                >
+                  <Text style={styles.forgotPasswordText}>Tidak terima e-mel? Hantar semula</Text>
+                </TouchableOpacity>
+
+                <View style={styles.modalActions}>
+                  <TouchableOpacity
+                    style={[styles.modalButton, styles.cancelButton]}
+                    onPress={() => {
+                      setResetStep('EMAIL');
+                      setResetError('');
+                      setResetInfo('');
+                    }}
+                  >
+                    <Text style={styles.cancelText}>Tukar E-mel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.modalButton, styles.submitButton]}
+                    onPress={handleVerifyRecoveryOtp}
+                    disabled={resetLoading}
+                  >
+                    <Text style={styles.submitText}>
+                      {resetLoading ? 'Mengesahkan...' : 'Sahkan Kod'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -136,18 +310,20 @@ const styles = StyleSheet.create({
   keyboardContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   glassCard: { width: '100%', maxWidth: 400, backgroundColor: 'rgba(255, 255, 255, 0.90)', borderRadius: 32, padding: 32, borderWidth: 1.5, borderColor: 'rgba(255, 255, 255, 0.6)', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.1, shadowRadius: 20, elevation: 10 },
   logoContainer: { alignItems: 'center', marginBottom: 24 },
-  iconCircle: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(81, 56, 161, 0.1)', justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
+  logoImage: { width: 84, height: 84, marginBottom: 12 },
   title: { fontSize: 24, fontWeight: '900', color: '#1f2937' },
   subtitle: { fontSize: 14, color: '#6b7280', marginTop: 4 },
-  
-  errorBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#fecaca', marginBottom: 20 },
-  errorText: { color: '#ef4444', fontWeight: '700', marginLeft: 8, fontSize: 14, flex: 1 },
+
+  errorBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#fecaca', marginBottom: 16 },
+  errorText: { color: '#ef4444', fontWeight: '700', marginLeft: 8, fontSize: 13, flex: 1 },
+  infoBox: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#f0fdf4', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#bbf7d0', marginBottom: 16 },
+  infoText: { color: '#166534', fontWeight: '600', marginLeft: 8, fontSize: 13, flex: 1, lineHeight: 18 },
 
   inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, paddingHorizontal: 16, height: 56, marginBottom: 12 },
   inputIcon: { marginRight: 12 },
   input: { flex: 1, fontSize: 16, color: '#1f2937' },
   eyeIcon: { padding: 8 },
-  
+
   forgotPasswordWrap: { alignSelf: 'flex-end', marginBottom: 16, paddingVertical: 4 },
   forgotPasswordText: { color: '#5138a1', fontSize: 13, fontWeight: '700' },
 
@@ -157,12 +333,11 @@ const styles = StyleSheet.create({
   signupText: { color: '#4b5563', fontSize: 14 },
   signupBold: { color: '#5138a1', fontWeight: '800' },
 
-  // Modal Styles
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 24 },
   modalContent: { backgroundColor: '#ffffff', padding: 24, borderRadius: 24 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#1f2937' },
-  modalSubtitle: { fontSize: 14, color: '#6b7280', marginBottom: 24, lineHeight: 20 },
+  modalSubtitle: { fontSize: 14, color: '#6b7280', marginBottom: 20, lineHeight: 20 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12 },
   modalButton: { paddingVertical: 12, paddingHorizontal: 20, borderRadius: 12 },
   cancelButton: { backgroundColor: '#f3f4f6' },

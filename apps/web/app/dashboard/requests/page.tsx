@@ -1,8 +1,17 @@
+import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { createClient } from '../../../lib/supabase/server';
 import Link from 'next/link';
 
-export default async function AllRequestsPage() {
+export default function AllRequestsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#f5f3ff] p-10 text-center text-sm text-[#5138a1]">Memuatkan senarai permohonan...</div>}>
+      <AllRequestsContent />
+    </Suspense>
+  );
+}
+
+async function AllRequestsContent() {
   await connection(); // Elakkan prerender crash
   const supabase = await createClient();
 

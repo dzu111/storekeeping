@@ -69,22 +69,19 @@ const sigImg = (sig?: string | null): string => {
 function signBlock(
   label: string,
   p: Kewps8Person,
-  iso: string | null | undefined,
-  action: string,
-  showSignature: boolean
+  iso: string | null | undefined
 ): string {
-  const stamp = iso
-    ? `<div class="stamp"><b>${esc(action)}</b><br />${esc(fmtStamp(iso))}</div>`
-    : '';
+  // The saved digital signature replaces the old "... secara elektronik" text.
+  // The date and time of the action sits on the Tarikh line.
   return `
     <td class="sign">
       <div class="sign-label">${esc(label)}</div>
-      <div class="sign-space">${showSignature ? sigImg(p.signature) : ''}${stamp}</div>
+      <div class="sign-space">${iso ? sigImg(p.signature) : ''}</div>
       <div class="dots"></div>
       <table class="meta">
         <tr><td class="k">Nama</td><td>: ${esc(p.name)}</td></tr>
         <tr><td class="k">Jawatan</td><td>: ${esc(p.jawatan)}</td></tr>
-        <tr><td class="k">Tarikh</td><td>: ${esc(fmtDate(iso))}</td></tr>
+        <tr><td class="k">Tarikh</td><td>: ${esc(fmtStamp(iso))}</td></tr>
       </table>
     </td>`;
 }
@@ -144,8 +141,6 @@ export function buildKewps8Html(d: Kewps8Data): string {
   table.signs > tbody > tr > td.sign + td.sign { border-left: 2.5px solid #000; }
   .sign-label { font-weight: 700; }
   .sign-space { height: 14mm; text-align: left; position: relative; }
-  .stamp { font-size: 7.5pt; line-height: 1.35; color: #1f2937; padding-top: 2mm; }
-  .sig + .stamp { position: absolute; right: 0; top: 0; text-align: right; padding-top: 0; }
   .sig { max-height: 13mm; max-width: 60mm; object-fit: contain; }
   .dots { border-top: 1px dotted #000; margin-bottom: 2.5mm; width: 85%; }
   table.meta { border-collapse: collapse; width: 100%; }
@@ -180,9 +175,9 @@ export function buildKewps8Html(d: Kewps8Data): string {
   </table>
 
   <table class="signs"><tbody><tr>
-    ${signBlock('Pemohon:', d.requester, d.request_date, 'Dihantar secara elektronik', false)}
-    ${signBlock('Pegawai Pelulus:', approved ? d.approver : {}, approved ? d.approved_at : null, 'Diluluskan secara elektronik', true)}
-    ${signBlock('Pemohon:', received ? d.requester : {}, received ? d.received_at : null, 'Diterima & disahkan secara elektronik', false)}
+    ${signBlock('Pemohon:', d.requester, d.request_date)}
+    ${signBlock('Pegawai Pelulus:', approved ? d.approver : {}, approved ? d.approved_at : null)}
+    ${signBlock('Pemohon:', received ? d.requester : {}, received ? d.received_at : null)}
   </tr></tbody></table>
 </body></html>`;
 }

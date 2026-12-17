@@ -7,12 +7,14 @@ export default function UpdatePasswordScreen({ onComplete }: { onComplete: () =>
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   async function handleUpdatePassword() {
     setErrorMsg('');
     if (!password || !confirmPassword) return setErrorMsg('Sila isi kedua-dua ruangan.');
+    if (password.length < 6) return setErrorMsg('Kata laluan mesti sekurang-kurangnya 6 aksara.');
     if (password !== confirmPassword) return setErrorMsg('Kata laluan tidak sepadan.');
 
     setLoading(true);
@@ -23,13 +25,11 @@ export default function UpdatePasswordScreen({ onComplete }: { onComplete: () =>
     if (error) {
       setErrorMsg(error.message);
     } else {
-      Alert.alert('Berjaya', 'Kata laluan anda telah berjaya ditukar. Sila log masuk semula.', [
-        { text: 'Log Masuk', onPress: async () => {
-            await supabase.auth.signOut(); // Force sign out to clear recovery session
-            onComplete();
-          } 
-        }
-      ]);
+      // Alert button callbacks don't fire on web, so redirect directly.
+      await supabase.auth.signOut(); // Clear recovery session
+      setLoading(false);
+      onComplete();
+      return;
     }
     setLoading(false);
   }
@@ -53,14 +53,17 @@ export default function UpdatePasswordScreen({ onComplete }: { onComplete: () =>
           <View style={styles.inputContainer}>
             <Feather name="lock" size={20} color="#9ca3af" style={styles.inputIcon} />
             <TextInput style={styles.input} placeholder="Kata Laluan Baru" placeholderTextColor="#9ca3af" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" />
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Feather name={showPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
             </TouchableOpacity>
           </View>
 
           <View style={styles.inputContainer}>
             <Feather name="check-circle" size={20} color="#9ca3af" style={styles.inputIcon} />
-            <TextInput style={styles.input} placeholder="Sahkan Kata Laluan Baru" placeholderTextColor="#9ca3af" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showPassword} autoCapitalize="none" />
+            <TextInput style={styles.input} placeholder="Sahkan Kata Laluan Baru" placeholderTextColor="#9ca3af" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showConfirmPassword} autoCapitalize="none" />
+            <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Feather name={showConfirmPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity style={styles.loginButton} onPress={handleUpdatePassword} disabled={loading}>

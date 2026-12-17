@@ -1,12 +1,30 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, Modal, TextInput, StyleSheet, SafeAreaView, ScrollView, Animated, Dimensions, Platform, LayoutAnimation, UIManager, Alert } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  Animated,
+  Dimensions,
+  Platform,
+  LayoutAnimation,
+  UIManager,
+  Alert,
+  ActivityIndicator,
+  Image,
+  StatusBar,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { triggerMobileNotificationEmail } from '../lib/triggerNotificationEmail';
 
 import HomeScreen from './HomeScreen';
-import CatalogScreen from './CatalogScreen';
+import CatalogScreen, { invalidateMobileCatalogCache } from './CatalogScreen';
+import SettingsScreen from './SettingsScreen';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -24,42 +42,58 @@ const smoothLayoutAnim = {
 interface CartItem {
   item: any;
   quantity: number;
+  note: string;
 }
 
 export default function MainLayout() {
-  const [currentScreen, setCurrentScreen] = useState<'Home' | 'Catalog' | 'Panduan'>('Home');
+  const [currentScreen, setCurrentScreen] = useState<'Home' | 'Catalog' | 'Panduan' | 'Tetapan'>('Home');
   const [userProfile, setUserProfile] = useState<any>(null);
-  
+  const [profileLoading, setProfileLoading] = useState(true);
+
   // Global State
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [requestRemarks, setRequestRemarks] = useState('');
   const [categories, setCategories] = useState<any[]>([]);
   const [activeCategory, setActiveCategory] = useState<any | null>(null);
+  const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
 
   // Modals & UI State
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isCategoryExpanded, setIsCategoryExpanded] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  
+
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
   const [quantity, setQuantity] = useState('1');
+  const [itemNote, setItemNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const slideAnim = useRef(new Animated.Value(-width)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
-  useEffect(() => {
-    fetchGlobalData();
-  }, []);
+  const fetchGlobalData = useCallback(async () => {
+    setProfileLoading(true);
+    const [authRes, catRes] = await Promise.all([
+      supabase.auth.getUser(),
+      supabase.from('categories').select('id, name').order('sort_order', { ascending: true }),
+    ]);
 
-  const fetchGlobalData = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
+    if (catRes.data) setCategories(catRes.data);
+
+    const user = authRes.data?.user;
     if (user) {
-      const { data: profile } = await supabase.from('users').select('*').eq('id', user.id).single();
+      const { data: profile } = await supabase
+        .from('users')
+        .select('id, full_name, jawatan, department_id, role, is_active, avatar, signature_data')
+        .eq('id', user.id)
+        .single();
       setUserProfile(profile);
     }
-    const { data: catData } = await supabase.from('categories').select('id, name').order('sort_order', { ascending: true });
-    if (catData) setCategories(catData);
-  };
+    setProfileLoading(false);
+  }, []);
+
+  useEffect(() => {
+    fetchGlobalData();
+  }, [fetchGlobalData]);
 
   const toggleMenu = (open: boolean) => {
     const useNative = Platform.OS !== 'web';
@@ -67,17 +101,17 @@ export default function MainLayout() {
       setIsMenuOpen(true);
       Animated.parallel([
         Animated.spring(slideAnim, { toValue: 0, friction: 9, tension: 60, useNativeDriver: useNative }),
-        Animated.timing(fadeAnim, { toValue: 1, duration: 250, useNativeDriver: useNative })
+        Animated.timing(fadeAnim, { toValue: 1, duration: 250, useNativeDriver: useNative }),
       ]).start();
     } else {
       Animated.parallel([
         Animated.timing(slideAnim, { toValue: -width, duration: 250, useNativeDriver: useNative }),
-        Animated.timing(fadeAnim, { toValue: 0, duration: 250, useNativeDriver: useNative })
+        Animated.timing(fadeAnim, { toValue: 0, duration: 250, useNativeDriver: useNative }),
       ]).start(() => setIsMenuOpen(false));
     }
   };
 
-  const navigateTo = (screen: 'Home' | 'Catalog' | 'Panduan', category: any = null) => {
+  const navigateTo = (screen: 'Home' | 'Catalog' | 'Panduan' | 'Tetapan', category: any = null) => {
     LayoutAnimation.configureNext(smoothLayoutAnim);
     setActiveCategory(category);
     setCurrentScreen(screen);
@@ -85,142 +119,217 @@ export default function MainLayout() {
   };
 
   // --- CART LOGIC ---
+  const openQuantityModal = (item: any) => {
+    if ((item?.current_stock ?? 0) <= 0) {
+      Alert.alert('Stok Habis', `${item?.name || 'Item ini'} kehabisan stok buat masa ini.`);
+      return;
+    }
+    const existing = cart.find((c) => c.item.id === item.id);
+    setSelectedItem(item);
+    setQuantity('1');
+    setItemNote(existing?.note ?? '');
+  };
+
   const addToCart = () => {
-    const qty = parseInt(quantity);
+    const qty = parseInt(quantity, 10);
     if (isNaN(qty) || qty <= 0) return Alert.alert('Ralat', 'Kuantiti tidak sah.');
 
-    const existingIndex = cart.findIndex(c => c.item.id === selectedItem.id);
+    const existingIndex = cart.findIndex((c) => c.item.id === selectedItem.id);
     const currentCartQty = existingIndex >= 0 ? cart[existingIndex].quantity : 0;
     const totalQty = currentCartQty + qty;
 
-    // Tambah amaran pop-up visual di sini
     if (totalQty > selectedItem.current_stock) {
       return Alert.alert(
-        'Stok Tidak Mencukupi', 
+        'Stok Tidak Mencukupi',
         `Jumlah yang dipohon (${totalQty}) melebihi baki stok semasa iaitu ${selectedItem.current_stock}.`
       );
     }
 
     LayoutAnimation.configureNext(smoothLayoutAnim);
+    const cleanNote = itemNote.trim();
     if (existingIndex >= 0) {
       const newCart = [...cart];
-      newCart[existingIndex].quantity = totalQty;
+      newCart[existingIndex] = {
+        ...newCart[existingIndex],
+        quantity: totalQty,
+        note: cleanNote || newCart[existingIndex].note,
+      };
       setCart(newCart);
     } else {
-      setCart([...cart, { item: selectedItem, quantity: qty }]);
+      setCart([...cart, { item: selectedItem, quantity: qty, note: cleanNote }]);
     }
     setSelectedItem(null);
     setQuantity('1');
+    setItemNote('');
   };
 
   const updateCartQty = (itemId: number, delta: number) => {
-    const itemInCart = cart.find(c => c.item.id === itemId);
+    const itemInCart = cart.find((c) => c.item.id === itemId);
     if (!itemInCart) return;
 
     const newQty = itemInCart.quantity + delta;
-
-    // Tambah amaran jika pengguna tekan butang '+' melebihi stok
     if (newQty > itemInCart.item.current_stock) {
       return Alert.alert('Stok Maksimum', 'Anda tidak boleh memohon lebih daripada baki sedia ada.');
     }
-
     if (newQty <= 0) return;
 
     LayoutAnimation.configureNext(smoothLayoutAnim);
-    setCart(cart.map(c => c.item.id === itemId ? { ...c, quantity: newQty } : c));
+    setCart(cart.map((c) => (c.item.id === itemId ? { ...c, quantity: newQty } : c)));
+  };
+
+  const updateCartNote = (itemId: number, text: string) => {
+    setCart((prev) => prev.map((c) => (c.item.id === itemId ? { ...c, note: text } : c)));
   };
 
   const removeFromCart = (itemId: number) => {
     LayoutAnimation.configureNext(smoothLayoutAnim);
-    setCart(cart.filter(c => c.item.id !== itemId));
+    setCart(cart.filter((c) => c.item.id !== itemId));
   };
 
-  const generateAndShareKEWPS8 = async (cartItems: CartItem[], profile: any) => {
-    const htmlContent = `
-      <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
-          <style>
-            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; padding: 40px; color: #000; font-size: 11px; }
-            .header-right { text-align: right; font-weight: bold; font-size: 14px; margin-bottom: 5px; }
-            .bpsi-box { float: right; border: 1px solid #000; width: 120px; height: 30px; margin-bottom: 20px; }
-            .bpsi-text { float: right; font-weight: bold; margin-right: 10px; margin-top: 8px; }
-            .clear { clear: both; }
-            .title { text-align: center; font-weight: bold; font-size: 14px; margin-bottom: 20px; margin-top: 10px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
-            th, td { border: 1px solid #000; padding: 6px; text-align: center; }
-            th { background-color: #f3f4f6; font-size: 10px; font-weight: bold; }
-            .item-name { text-align: left; }
-            .footer-table { width: 100%; border: none; margin-top: 20px; }
-            .footer-table td { border: none; text-align: left; vertical-align: top; width: 33%; padding: 0 10px; }
-            .sign-line { border-bottom: 1px dotted #000; width: 100%; margin-top: 60px; margin-bottom: 5px; }
-          </style>
-        </head>
-        <body>
-          <div class="header-right">KEW.PS-8</div>
-          <div><div class="bpsi-box"></div><div class="bpsi-text">No. BPSI :</div></div>
-          <div class="clear"></div>
-          <div class="title">BORANG PERMOHONAN STOK<br/>(INDIVIDU KEPADA STOR)</div>
-          <table>
-            <tr>
-              <th colspan="4" style="font-size: 12px;">PERMOHONAN</th>
-              <th colspan="3" style="font-size: 12px; background-color: #e5e7eb;">PEGAWAI PELULUS</th>
-              <th colspan="2" style="font-size: 12px; background-color: #d1d5db;">PERAKUAN PENERIMAAN</th>
-            </tr>
-            <tr>
-              <th style="width: 5%;">NO. KOD</th><th style="width: 30%;">PERIHAL STOK</th><th style="width: 8%;">KUANTITI DIMOHON</th><th style="width: 12%;">CATATAN</th>
-              <th style="width: 8%; background-color: #e5e7eb;">BAKI SEDIA ADA</th><th style="width: 8%; background-color: #e5e7eb;">KUANTITI DILULUSKAN</th><th style="width: 12%; background-color: #e5e7eb;">CATATAN</th>
-              <th style="width: 8%; background-color: #d1d5db;">KUANTITI DITERIMA</th><th style="width: 9%; background-color: #d1d5db;">CATATAN</th>
-            </tr>
-            ${cartItems.map((c, i) => `<tr><td>${i + 1}</td><td class="item-name">${c.item.name}</td><td>${c.quantity}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('')}
-            ${Array.from({ length: Math.max(0, 5 - cartItems.length) }).map(() => `<tr><td style="color: transparent;">-</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('')}
-          </table>
-          <table class="footer-table">
-            <tr>
-              <td>
-                <b>Pemohon:</b><div class="sign-line"></div>
-                <b>Nama :</b> ${profile?.full_name?.toUpperCase() || '........................................'}<br/><br/>
-                <b>Jawatan :</b> ${profile?.jawatan?.toUpperCase() || '........................................'}<br/><br/>
-                <b>Tarikh :</b> ${new Date().toLocaleDateString('ms-MY')}
-              </td>
-              <td><b>Pegawai Pelulus:</b><div class="sign-line"></div><b>Nama :</b> ........................................<br/><br/><b>Jawatan :</b> ........................................<br/><br/><b>Tarikh :</b> ........................................</td>
-              <td><b>Pemohon (Penerima):</b><div class="sign-line"></div><b>Nama :</b> ${profile?.full_name?.toUpperCase() || '........................................'}<br/><br/><b>Jawatan :</b> ${profile?.jawatan?.toUpperCase() || '........................................'}<br/><br/><b>Tarikh :</b> ........................................</td>
-            </tr>
-          </table>
-        </body>
-      </html>
-    `;
-    try {
-      const { uri } = await Print.printToFileAsync({ html: htmlContent, base64: false });
-      await Sharing.shareAsync(uri, { UTI: '.pdf', mimeType: 'application/pdf', dialogTitle: 'Simpan / Cetak KEW.PS-8' });
-    } catch (error) {
-      Alert.alert('Ralat', 'Gagal menjana PDF.');
+  const missingSignature = !userProfile?.signature_data || !String(userProfile.signature_data).trim();
+  const missingJawatan = !userProfile?.jawatan || !String(userProfile.jawatan).trim();
+  const missingDept = !userProfile?.department_id;
+  const isProfileIncomplete = missingSignature || missingJawatan || missingDept;
+  const canSubmitCart = !missingSignature;
+
+  const reorderRequestItems = async (reqItems: any[]) => {
+    if (!reqItems || reqItems.length === 0) {
+      Alert.alert('Tiada Item', 'Permohonan ini tidak mempunyai senarai barangan.');
+      return;
+    }
+
+    const itemIds = Array.from(new Set(reqItems.map((ri) => ri.item_id).filter(Boolean)));
+    if (itemIds.length === 0) {
+      Alert.alert('Tiada Item', 'Item tidak dijumpai dalam katalog.');
+      return;
+    }
+
+    const { data: liveItems, error } = await supabase
+      .from('items')
+      .select('id, item_code, name, current_stock, unit, is_active')
+      .in('id', itemIds);
+
+    if (error) {
+      Alert.alert('Ralat', `Gagal menyemak baki stok: ${error.message}`);
+      return;
+    }
+
+    const liveMap = new Map<number, any>((liveItems ?? []).map((it: any) => [it.id, it]));
+    const skipped: string[] = [];
+    const adjusted: string[] = [];
+    let addedCount = 0;
+
+    const nextCart = [...cart];
+
+    for (const ri of reqItems) {
+      const live = liveMap.get(ri.item_id);
+      const fallbackName = ri.items?.name || `Item #${ri.item_id}`;
+      if (!live || live.is_active === false || (live.current_stock ?? 0) <= 0) {
+        skipped.push(live?.name || fallbackName);
+        continue;
+      }
+
+      const desiredQty = Math.max(1, ri.qty_requested ?? ri.qty_approved ?? 1);
+      const existingIdx = nextCart.findIndex((c) => c.item.id === live.id);
+      const existingQty = existingIdx >= 0 ? nextCart[existingIdx].quantity : 0;
+      const availableToAdd = Math.max(0, live.current_stock - existingQty);
+
+      if (availableToAdd <= 0) {
+        adjusted.push(`${live.name} (sudah mencapai baki maksimum dalam troli)`);
+        continue;
+      }
+
+      const qtyToAdd = Math.min(desiredQty, availableToAdd);
+      if (qtyToAdd < desiredQty) {
+        adjusted.push(`${live.name} (dilaraskan ke ${existingQty + qtyToAdd}/${live.current_stock} ${live.unit || ''})`);
+      }
+
+      const cleanNote = (ri.note_requester || '').trim();
+      if (existingIdx >= 0) {
+        nextCart[existingIdx] = {
+          ...nextCart[existingIdx],
+          item: live,
+          quantity: existingQty + qtyToAdd,
+          note: cleanNote || nextCart[existingIdx].note,
+        };
+      } else {
+        nextCart.push({
+          item: live,
+          quantity: qtyToAdd,
+          note: cleanNote,
+        });
+      }
+      addedCount += 1;
+    }
+
+    if (addedCount === 0) {
+      Alert.alert(
+        'Tidak Dapat Dimohon Semula',
+        skipped.length > 0
+          ? `Semua item dalam permohonan ini telah habis stok atau tidak aktif: ${skipped.join(', ')}.`
+          : 'Semua item sudah mencapai had baki stok dalam troli anda.'
+      );
+      return;
+    }
+
+    LayoutAnimation.configureNext(smoothLayoutAnim);
+    setCart(nextCart);
+    setIsCartOpen(true);
+
+    if (skipped.length > 0 || adjusted.length > 0) {
+      const notes: string[] = [];
+      if (skipped.length > 0) notes.push(`Dikecualikan (Habis Stok): ${skipped.join(', ')}`);
+      if (adjusted.length > 0) notes.push(`Kuantiti dilaraskan: ${adjusted.join(', ')}`);
+      Alert.alert('Sebahagian Item Disalin ke Troli', notes.join('\n\n'));
     }
   };
 
   const submitCartRequest = async () => {
     if (cart.length === 0) return;
     if (!userProfile?.id) return Alert.alert('Ralat', 'Profil belum dimuatkan. Cuba sebentar lagi.');
+    if (missingSignature) {
+      Alert.alert(
+        'Tandatangan Digital Diperlukan',
+        'Sila lengkapkan tandatangan digital anda di halaman Tetapan sebelum menghantar permohonan.',
+        [
+          { text: 'Batal', style: 'cancel' },
+          {
+            text: 'Ke Tetapan',
+            onPress: () => {
+              setIsCartOpen(false);
+              navigateTo('Tetapan');
+            },
+          },
+        ]
+      );
+      return;
+    }
     setIsSubmitting(true);
     try {
-      const { error } = await supabase.rpc('submit_request', {
-        p_lines: cart.map((c) => ({ item_id: c.item.id, qty: c.quantity })),
-        p_remarks: `Permohonan pukal (${cart.length} item) dari mobile.`,
+      const { data: newRequestId, error } = await supabase.rpc('submit_request', {
+        p_lines: cart.map((c) => ({
+          item_id: c.item.id,
+          qty: c.quantity,
+          note: c.note.trim() || null,
+        })),
+        p_remarks: requestRemarks.trim() || `Permohonan (${cart.length} item) dari mobile.`,
       });
       if (error) throw error;
 
-      const submittedCart = [...cart];
-      Alert.alert(
-        'Berjaya', 'Permohonan telah dihantar. Ingin jana PDF sebagai bukti permohonan?',
-        [
-          { text: 'Tutup', style: 'cancel' },
-          { text: 'Jana PDF', onPress: () => generateAndShareKEWPS8(submittedCart, userProfile) }
-        ]
-      );
+      if (newRequestId) {
+        triggerMobileNotificationEmail({
+          event: 'request_submitted',
+          requestId: Number(newRequestId),
+        });
+      }
+
+      Alert.alert('Berjaya', 'Permohonan anda telah berjaya dihantar untuk semakan Pegawai Stor.');
       LayoutAnimation.configureNext(smoothLayoutAnim);
-      setCart([]); setIsCartOpen(false);
-      
-      // Auto-navigate back to Home to see the new Pending request
+      setCart([]);
+      setRequestRemarks('');
+      setIsCartOpen(false);
+      invalidateMobileCatalogCache();
+      setCatalogRefreshKey((k) => k + 1);
       navigateTo('Home');
     } catch (error: any) {
       Alert.alert('Gagal', error.message);
@@ -229,7 +338,13 @@ export default function MainLayout() {
     }
   };
 
-  const openQuantityModal = (item: any) => { setSelectedItem(item); setQuantity('1'); };
+  if (profileLoading) {
+    return (
+      <SafeAreaView style={styles.inactiveContainer}>
+        <ActivityIndicator size="large" color="#5138a1" />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -238,11 +353,19 @@ export default function MainLayout() {
         <TouchableOpacity activeOpacity={0.6} style={styles.menuIcon} onPress={() => toggleMenu(true)}>
           <Feather name="menu" size={28} color="#5138a1" />
         </TouchableOpacity>
-        
+
         <Text style={styles.headerTitle}>
-          {currentScreen === 'Home' ? 'Utama' : currentScreen === 'Panduan' ? 'Panduan' : activeCategory ? activeCategory.name : 'Semua Katalog'}
+          {currentScreen === 'Home'
+            ? 'Utama'
+            : currentScreen === 'Panduan'
+            ? 'Panduan Pengguna'
+            : currentScreen === 'Tetapan'
+            ? 'Tetapan'
+            : activeCategory
+            ? activeCategory.name
+            : 'Semua Katalog'}
         </Text>
-        
+
         <TouchableOpacity activeOpacity={0.6} style={styles.menuIcon} onPress={() => setIsCartOpen(true)}>
           <Feather name="shopping-cart" size={24} color="#5138a1" />
           {cart.length > 0 && (
@@ -255,13 +378,58 @@ export default function MainLayout() {
 
       {/* DYNAMIC SCREEN RENDERING */}
       <View style={styles.screenWrapper}>
-        {currentScreen === 'Home' && <HomeScreen userProfile={userProfile} openQuantityModal={openQuantityModal} navigateTo={navigateTo} />}
-        {currentScreen === 'Catalog' && <CatalogScreen activeCategory={activeCategory} openQuantityModal={openQuantityModal} />}
+        {currentScreen === 'Home' && (
+          <HomeScreen
+            userProfile={userProfile}
+            openQuantityModal={openQuantityModal}
+            navigateTo={navigateTo}
+            onRefreshProfile={fetchGlobalData}
+            onReorderRequest={reorderRequestItems}
+          />
+        )}
+        {currentScreen === 'Catalog' && (
+          <CatalogScreen
+            activeCategory={activeCategory}
+            openQuantityModal={openQuantityModal}
+            refreshKey={catalogRefreshKey}
+          />
+        )}
+        {currentScreen === 'Tetapan' && <SettingsScreen onProfileUpdated={fetchGlobalData} />}
         {currentScreen === 'Panduan' && (
-          <View style={{flex:1, justifyContent:'center', alignItems:'center'}}>
-            <Feather name="book-open" size={48} color="#d1d5db" />
-            <Text style={{marginTop:16, color:'#6b7280'}}>Panduan Pengguna (Dalam Pembinaan)</Text>
-          </View>
+          <ScrollView contentContainerStyle={styles.guideScroll} showsVerticalScrollIndicator={false}>
+            <View style={styles.guideCard}>
+              <Text style={styles.guideHeading}>Panduan Ringkas Sistem Stor MDR</Text>
+              <Text style={styles.guideSub}>Tatacara permohonan &amp; pengesahan stok (KEW.PS-8)</Text>
+
+              <View style={styles.guideStep}>
+                <Text style={styles.guideStepTitle}>1. Pilih Barangan dari Katalog</Text>
+                <Text style={styles.guideStepText}>
+                  Buka menu &ldquo;Kategori Katalog&rdquo;, cari item mengikut nama atau No. Kod, masukkan kuantiti serta ruangan Catatan (KEW.PS-8) jika perlu, dan tambah ke troli.
+                </Text>
+              </View>
+
+              <View style={styles.guideStep}>
+                <Text style={styles.guideStepTitle}>2. Hantar Permohonan &amp; Cetak KEW.PS-8</Text>
+                <Text style={styles.guideStepText}>
+                  Tekan ikon troli di penjuru kanan atas, semak senarai serta catatan setiap item, kemudian tekan &ldquo;Hantar Permohonan&rdquo;. Anda boleh menjana salinan PDF KEW.PS-8 sebagai rujukan.
+                </Text>
+              </View>
+
+              <View style={styles.guideStep}>
+                <Text style={styles.guideStepTitle}>3. Pengesahan Penerimaan Barangan</Text>
+                <Text style={styles.guideStepText}>
+                  Setelah permohonan bertukar status kepada &ldquo;Diluluskan · Sedia Diambil&rdquo;, ambil barangan di Stor Pusat dan tekan &ldquo;Sahkan Penerimaan&rdquo;. Jika kuantiti fizikal kurang daripada diluluskan, laraskan kuantiti diterima dan isi ruangan Catatan perbezaan.
+                </Text>
+              </View>
+
+              <View style={styles.guideStep}>
+                <Text style={styles.guideStepTitle}>4. Lupa Kata Laluan</Text>
+                <Text style={styles.guideStepText}>
+                  Di skrin Log Masuk, tekan &ldquo;Lupa Kata Laluan?&rdquo; dan masukkan e-mel berdaftar. Klik pautan pemulihan dalam e-mel atau masukkan kod OTP pemulihan terus di aplikasi untuk menetapkan kata laluan baharu.
+                </Text>
+              </View>
+            </View>
+          </ScrollView>
         )}
       </View>
 
@@ -273,29 +441,43 @@ export default function MainLayout() {
           </Animated.View>
           <Animated.View style={[styles.drawerContent, { transform: [{ translateX: slideAnim }] }]}>
             <View style={styles.drawerHeader}>
-              <Feather name="box" size={32} color="#fff" />
+              <View style={styles.drawerLogoShadow}>
+                <Image source={require('../assets/logo-mdr.png')} style={styles.drawerLogo} resizeMode="contain" />
+              </View>
               <Text style={styles.drawerTitle}>Sistem Stor</Text>
               <Text style={styles.drawerSubtitle}>Majlis Daerah Raub</Text>
             </View>
             <ScrollView style={styles.drawerScroll}>
-              
-              <TouchableOpacity activeOpacity={0.7} style={[styles.drawerItem, currentScreen === 'Home' && styles.drawerItemActive]} onPress={() => navigateTo('Home')}>
-                <Feather name="home" size={20} color={currentScreen === 'Home' ? "#5138a1" : "#6b7280"} style={styles.drawerItemIcon} />
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={[styles.drawerItem, currentScreen === 'Home' && styles.drawerItemActive]}
+                onPress={() => navigateTo('Home')}
+              >
+                <Feather name="home" size={20} color={currentScreen === 'Home' ? '#5138a1' : '#6b7280'} style={styles.drawerItemIcon} />
                 <Text style={[styles.drawerItemText, currentScreen === 'Home' && styles.drawerItemTextActive]}>Halaman Utama</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity activeOpacity={0.7} style={styles.drawerItem} onPress={() => { LayoutAnimation.configureNext(smoothLayoutAnim); setIsCategoryExpanded(!isCategoryExpanded); }}>
-                <Feather name="grid" size={20} color={currentScreen === 'Catalog' ? "#5138a1" : "#6b7280"} style={styles.drawerItemIcon} />
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={styles.drawerItem}
+                onPress={() => {
+                  LayoutAnimation.configureNext(smoothLayoutAnim);
+                  setIsCategoryExpanded(!isCategoryExpanded);
+                }}
+              >
+                <Feather name="grid" size={20} color={currentScreen === 'Catalog' ? '#5138a1' : '#6b7280'} style={styles.drawerItemIcon} />
                 <Text style={[styles.drawerItemText, currentScreen === 'Catalog' && styles.drawerItemTextActive]}>Kategori Katalog</Text>
-                <Feather name={isCategoryExpanded ? "chevron-up" : "chevron-down"} size={20} color="#6b7280" />
+                <Feather name={isCategoryExpanded ? 'chevron-up' : 'chevron-down'} size={20} color="#6b7280" />
               </TouchableOpacity>
 
               {isCategoryExpanded && (
                 <View style={styles.submenu}>
                   <TouchableOpacity activeOpacity={0.7} style={styles.submenuItem} onPress={() => navigateTo('Catalog', null)}>
-                    <Text style={[styles.submenuText, currentScreen === 'Catalog' && activeCategory === null && styles.submenuTextActive]}>Semua Kategori</Text>
+                    <Text style={[styles.submenuText, currentScreen === 'Catalog' && activeCategory === null && styles.submenuTextActive]}>
+                      Semua Kategori
+                    </Text>
                   </TouchableOpacity>
-                  {categories.map(cat => (
+                  {categories.map((cat) => (
                     <TouchableOpacity key={cat.id} activeOpacity={0.7} style={styles.submenuItem} onPress={() => navigateTo('Catalog', cat)}>
                       <Text style={[styles.submenuText, activeCategory?.id === cat.id && styles.submenuTextActive]}>{cat.name}</Text>
                     </TouchableOpacity>
@@ -304,12 +486,24 @@ export default function MainLayout() {
               )}
 
               <View style={styles.divider} />
-              
-              <TouchableOpacity activeOpacity={0.7} style={[styles.drawerItem, currentScreen === 'Panduan' && styles.drawerItemActive]} onPress={() => navigateTo('Panduan')}>
-                <Feather name="help-circle" size={20} color={currentScreen === 'Panduan' ? "#5138a1" : "#6b7280"} style={styles.drawerItemIcon} />
+
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={[styles.drawerItem, currentScreen === 'Panduan' && styles.drawerItemActive]}
+                onPress={() => navigateTo('Panduan')}
+              >
+                <Feather name="help-circle" size={20} color={currentScreen === 'Panduan' ? '#5138a1' : '#6b7280'} style={styles.drawerItemIcon} />
                 <Text style={[styles.drawerItemText, currentScreen === 'Panduan' && styles.drawerItemTextActive]}>Panduan Pengguna</Text>
               </TouchableOpacity>
 
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={[styles.drawerItem, currentScreen === 'Tetapan' && styles.drawerItemActive]}
+                onPress={() => navigateTo('Tetapan')}
+              >
+                <Feather name="settings" size={20} color={currentScreen === 'Tetapan' ? '#5138a1' : '#6b7280'} style={styles.drawerItemIcon} />
+                <Text style={[styles.drawerItemText, currentScreen === 'Tetapan' && styles.drawerItemTextActive]}>Tetapan</Text>
+              </TouchableOpacity>
             </ScrollView>
             <TouchableOpacity activeOpacity={0.7} style={styles.logoutBtn} onPress={() => supabase.auth.signOut()}>
               <Feather name="log-out" size={20} color="#ef4444" style={styles.drawerItemIcon} />
@@ -319,17 +513,46 @@ export default function MainLayout() {
         </View>
       </Modal>
 
-      {/* QUANTITY MODAL */}
+      {/* QUANTITY & CATATAN (KEW.PS-8) MODAL */}
       <Modal visible={selectedItem !== null} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Tambah ke Troli</Text>
-            <Text style={styles.modalSubtitle}>{selectedItem?.name}</Text>
-            <Text style={styles.modalText}>Baki Semasa: {selectedItem?.current_stock} {selectedItem?.unit}</Text>
+            <Text style={styles.modalSubtitle}>
+              {selectedItem?.item_code ? `${selectedItem.item_code} · ` : ''}
+              {selectedItem?.name}
+            </Text>
+            <Text style={styles.modalText}>
+              Baki Semasa: {selectedItem?.current_stock} {selectedItem?.unit}
+            </Text>
+
             <Text style={styles.label}>Kuantiti Dipohon:</Text>
-            <TextInput style={styles.modalInput} keyboardType="numeric" value={quantity} onChangeText={setQuantity} />
+            <TextInput
+              style={styles.modalInput}
+              keyboardType="numeric"
+              value={quantity}
+              onChangeText={setQuantity}
+            />
+
+            <Text style={styles.label}>Catatan Item KEW.PS-8 (Pilihan):</Text>
+            <TextInput
+              style={[styles.modalInput, styles.noteInput]}
+              placeholder="Cth: Kegunaan mesyuarat / pejabat..."
+              placeholderTextColor="#9ca3af"
+              value={itemNote}
+              onChangeText={setItemNote}
+              multiline
+            />
+
             <View style={styles.modalActions}>
-              <TouchableOpacity activeOpacity={0.7} style={[styles.modalButton, styles.cancelButton]} onPress={() => setSelectedItem(null)}>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => {
+                  setSelectedItem(null);
+                  setItemNote('');
+                }}
+              >
                 <Text style={styles.cancelText}>Batal</Text>
               </TouchableOpacity>
               <TouchableOpacity activeOpacity={0.7} style={[styles.modalButton, styles.submitButton]} onPress={addToCart}>
@@ -346,7 +569,9 @@ export default function MainLayout() {
           <View style={styles.cartContent}>
             <View style={styles.cartHeader}>
               <Text style={styles.cartTitle}>Troli Permohonan</Text>
-              <TouchableOpacity onPress={() => setIsCartOpen(false)}><Feather name="x" size={24} color="#6b7280" /></TouchableOpacity>
+              <TouchableOpacity onPress={() => setIsCartOpen(false)}>
+                <Feather name="x" size={24} color="#6b7280" />
+              </TouchableOpacity>
             </View>
             {cart.length === 0 ? (
               <View style={styles.emptyCart}>
@@ -355,24 +580,78 @@ export default function MainLayout() {
               </View>
             ) : (
               <ScrollView style={styles.cartList}>
-                {cart.map((c, index) => (
-                  <View key={index} style={styles.cartItem}>
-                    <View style={styles.cartItemInfo}>
-                      <Text style={styles.cartItemName}>{c.item.name}</Text>
-                      <Text style={styles.cartItemQty}>Baki: {c.item.current_stock} {c.item.unit}</Text>
+                {cart.map((c) => (
+                  <View key={c.item.id} style={styles.cartItemBlock}>
+                    <View style={styles.cartItem}>
+                      <View style={styles.cartItemInfo}>
+                        <Text style={styles.cartItemName}>
+                          {c.item.item_code ? `${c.item.item_code} · ` : ''}
+                          {c.item.name}
+                        </Text>
+                        <Text style={styles.cartItemQty}>
+                          Baki: {c.item.current_stock} {c.item.unit}
+                        </Text>
+                      </View>
+                      <View style={styles.cartCounterContainer}>
+                        <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, -1)}>
+                          <Feather name="minus" size={16} color="#5138a1" />
+                        </TouchableOpacity>
+                        <Text style={styles.counterText}>{c.quantity}</Text>
+                        <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, 1)}>
+                          <Feather name="plus" size={16} color="#5138a1" />
+                        </TouchableOpacity>
+                      </View>
+                      <TouchableOpacity onPress={() => removeFromCart(c.item.id)} style={styles.removeBtn}>
+                        <Feather name="trash-2" size={20} color="#ef4444" />
+                      </TouchableOpacity>
                     </View>
-                    <View style={styles.cartCounterContainer}>
-                      <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, -1)}><Feather name="minus" size={16} color="#5138a1" /></TouchableOpacity>
-                      <Text style={styles.counterText}>{c.quantity}</Text>
-                      <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, 1)}><Feather name="plus" size={16} color="#5138a1" /></TouchableOpacity>
-                    </View>
-                    <TouchableOpacity onPress={() => removeFromCart(c.item.id)} style={styles.removeBtn}><Feather name="trash-2" size={20} color="#ef4444" /></TouchableOpacity>
                   </View>
                 ))}
+
+                <View style={styles.remarksWrap}>
+                  <Text style={styles.remarksLabel}>Catatan Keseluruhan Permohonan (Pilihan):</Text>
+                  <TextInput
+                    style={styles.remarksInput}
+                    placeholder="Cth: Untuk program / operasi jabatan..."
+                    placeholderTextColor="#9ca3af"
+                    value={requestRemarks}
+                    onChangeText={setRequestRemarks}
+                    multiline
+                  />
+                </View>
               </ScrollView>
             )}
             <View style={styles.cartFooter}>
-              <TouchableOpacity style={[styles.checkoutBtn, cart.length === 0 && styles.checkoutBtnDisabled]} disabled={cart.length === 0 || isSubmitting} onPress={submitCartRequest}>
+              {missingSignature && (
+                <View style={styles.cartGuardrailBox}>
+                  <View style={styles.cartGuardrailRow}>
+                    <Feather name="alert-triangle" size={18} color="#b45309" style={{ marginTop: 2 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.cartGuardrailTitle}>Tandatangan Digital Diperlukan</Text>
+                      <Text style={styles.cartGuardrailText}>
+                        Sila tetapkan tandatangan digital di halaman Tetapan sebelum menghantar permohonan.
+                      </Text>
+                    </View>
+                  </View>
+                  {(missingSignature || isProfileIncomplete) && (
+                    <TouchableOpacity
+                      style={styles.cartGuardrailBtn}
+                      onPress={() => {
+                        setIsCartOpen(false);
+                        navigateTo('Tetapan');
+                      }}
+                    >
+                      <Feather name="settings" size={14} color="#ffffff" />
+                      <Text style={styles.cartGuardrailBtnText}>Ke Tetapan</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+              <TouchableOpacity
+                style={[styles.checkoutBtn, (cart.length === 0 || !canSubmitCart) && styles.checkoutBtnDisabled]}
+                disabled={cart.length === 0 || isSubmitting || !canSubmitCart}
+                onPress={submitCartRequest}
+              >
                 <Text style={styles.checkoutBtnText}>{isSubmitting ? 'Menghantar...' : 'Hantar Permohonan'}</Text>
               </TouchableOpacity>
             </View>
@@ -385,21 +664,52 @@ export default function MainLayout() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f4effc' },
+  inactiveContainer: { flex: 1, backgroundColor: '#f4effc', justifyContent: 'center', alignItems: 'center', padding: 24 },
+  inactiveCard: { width: '100%', maxWidth: 400, backgroundColor: '#ffffff', borderRadius: 28, padding: 28, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.08, shadowRadius: 14, elevation: 5 },
+  inactiveIconWrap: { width: 68, height: 68, borderRadius: 34, backgroundColor: '#fef3c7', justifyContent: 'center', alignItems: 'center', marginBottom: 16 },
+  inactiveTitle: { fontSize: 20, fontWeight: '900', color: '#1f2937', textAlign: 'center', marginBottom: 10 },
+  inactiveDesc: { fontSize: 14, color: '#6b7280', textAlign: 'center', lineHeight: 21, marginBottom: 22 },
+  inactiveRefreshBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', width: '100%', paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderColor: '#5138a1', backgroundColor: '#f5f3ff', marginBottom: 10 },
+  inactiveRefreshText: { color: '#5138a1', fontWeight: '800', fontSize: 14 },
+  inactiveLogoutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', width: '100%', paddingVertical: 13, borderRadius: 14, backgroundColor: '#ef4444' },
+  inactiveLogoutText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
+
   headerContainer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10, backgroundColor: '#fff', borderBottomWidth: 1, borderColor: '#f3f4f6' },
   menuIcon: { padding: 4, position: 'relative' },
   headerTitle: { fontSize: 18, fontWeight: '800', color: '#1f2937' },
   cartBadge: { position: 'absolute', top: -4, right: -4, backgroundColor: '#ef4444', borderRadius: 10, width: 20, height: 20, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: '#fff' },
   cartBadgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
   screenWrapper: { flex: 1 },
-  
-  // Modals & Drawer (Same styles from CatalogScreen)
+
+  guideScroll: { padding: 20, paddingBottom: 60 },
+  guideCard: { backgroundColor: '#ffffff', borderRadius: 24, padding: 22, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 3 },
+  guideHeading: { fontSize: 20, fontWeight: '900', color: '#1f2937' },
+  guideSub: { fontSize: 13, color: '#5138a1', fontWeight: '700', marginTop: 4, marginBottom: 18 },
+  guideStep: { backgroundColor: '#f9fafb', borderRadius: 14, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: '#e5e7eb' },
+  guideStepTitle: { fontSize: 14, fontWeight: '800', color: '#1f2937', marginBottom: 4 },
+  guideStepText: { fontSize: 13, color: '#4b5563', lineHeight: 19 },
+
   drawerWrapper: { flex: 1, flexDirection: 'row' },
   drawerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)' },
   drawerCloseArea: { flex: 1 },
   drawerContent: { position: 'absolute', top: 0, bottom: 0, left: 0, width: width * 0.75, maxWidth: 400, backgroundColor: '#ffffff', shadowColor: '#000', shadowOffset: { width: 5, height: 0 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 10, zIndex: 2 },
-  drawerHeader: { backgroundColor: '#5138a1', padding: 32, paddingTop: 60, borderBottomRightRadius: 30 },
-  drawerTitle: { color: '#ffffff', fontSize: 24, fontWeight: '800', marginTop: 12 },
-  drawerSubtitle: { color: '#d8b4fe', fontSize: 14, marginTop: 4 },
+  drawerHeader: {
+    backgroundColor: '#5138a1',
+    paddingHorizontal: 24,
+    paddingTop: Platform.OS === 'android' ? Math.max((StatusBar.currentHeight ?? 24) + 20, 48) : 50,
+    paddingBottom: 24,
+    alignItems: 'center',
+    borderBottomRightRadius: 30,
+  },
+  drawerLogoShadow: {
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+  },
+  drawerLogo: { width: 88, height: 88 },
+  drawerTitle: { color: '#ffffff', fontSize: 22, fontWeight: '800', marginTop: 14, textAlign: 'center' },
+  drawerSubtitle: { color: '#d8b4fe', fontSize: 14, marginTop: 4, textAlign: 'center' },
   drawerScroll: { flex: 1, paddingTop: 20 },
   drawerItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 24 },
   drawerItemActive: { backgroundColor: '#f5f3ff', borderRightWidth: 3, borderColor: '#5138a1' },
@@ -413,37 +723,49 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: '#e5e7eb', marginVertical: 8, marginHorizontal: 24 },
   logoutBtn: { flexDirection: 'row', alignItems: 'center', padding: 24, borderTopWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fef2f2' },
   logoutText: { fontSize: 16, fontWeight: '700', color: '#ef4444' },
-  
+
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 24 },
   modalContent: { backgroundColor: '#ffffff', padding: 24, borderRadius: 24 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#1f2937' },
   modalSubtitle: { fontSize: 16, fontWeight: '600', color: '#6b7280', marginTop: 8, marginBottom: 4 },
-  modalText: { fontSize: 15, marginBottom: 16, color: '#5138a1', fontWeight: '700' },
-  label: { fontSize: 14, fontWeight: '700', marginTop: 8, marginBottom: 8, color: '#1f2937' },
-  modalInput: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 16, fontSize: 16, backgroundColor: '#f9fafb', color: '#1f2937' },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, gap: 12 },
+  modalText: { fontSize: 15, marginBottom: 12, color: '#5138a1', fontWeight: '700' },
+  label: { fontSize: 13, fontWeight: '700', marginTop: 10, marginBottom: 6, color: '#1f2937' },
+  modalInput: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 14, fontSize: 15, backgroundColor: '#f9fafb', color: '#1f2937' },
+  noteInput: { minHeight: 64, textAlignVertical: 'top' },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 20, gap: 12 },
   modalButton: { paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12 },
   cancelButton: { backgroundColor: '#f3f4f6' },
   submitButton: { backgroundColor: '#5138a1' },
   cancelText: { color: '#4b5563', fontWeight: '700' },
   submitText: { color: '#ffffff', fontWeight: '700' },
-  
+
   cartOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  cartContent: { backgroundColor: '#ffffff', borderTopLeftRadius: 30, borderTopRightRadius: 30, height: height * 0.75, padding: 24 },
-  cartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  cartContent: { backgroundColor: '#ffffff', borderTopLeftRadius: 30, borderTopRightRadius: 30, height: height * 0.82, padding: 24 },
+  cartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   cartTitle: { fontSize: 22, fontWeight: '800', color: '#1f2937' },
   emptyCart: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyCartText: { marginTop: 16, fontSize: 16, color: '#9ca3af', fontWeight: '600' },
   cartList: { flex: 1 },
-  cartItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: '#f3f4f6' },
+  cartItemBlock: { paddingVertical: 12, borderBottomWidth: 1, borderColor: '#f3f4f6' },
+  cartItem: { flexDirection: 'row', alignItems: 'center' },
   cartItemInfo: { flex: 1, paddingRight: 12 },
   cartItemName: { fontSize: 15, fontWeight: '700', color: '#1f2937', marginBottom: 4 },
   cartItemQty: { fontSize: 13, color: '#6b7280', fontWeight: '600' },
+  cartNoteInput: { marginTop: 8, backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, fontSize: 12, color: '#1f2937' },
   cartCounterContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f3f4f6', borderRadius: 10, marginRight: 12 },
   counterBtn: { padding: 8 },
   counterText: { fontSize: 16, fontWeight: '700', color: '#1f2937', marginHorizontal: 8, minWidth: 20, textAlign: 'center' },
   removeBtn: { padding: 8, backgroundColor: '#fef2f2', borderRadius: 8 },
-  cartFooter: { paddingTop: 20, borderTopWidth: 1, borderColor: '#f3f4f6' },
+  remarksWrap: { marginTop: 14, marginBottom: 10 },
+  remarksLabel: { fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 6 },
+  remarksInput: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 12, fontSize: 13, color: '#1f2937', minHeight: 56, textAlignVertical: 'top' },
+  cartFooter: { paddingTop: 16, borderTopWidth: 1, borderColor: '#f3f4f6' },
+  cartGuardrailBox: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fcd34d', borderRadius: 14, padding: 12, marginBottom: 12 },
+  cartGuardrailRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  cartGuardrailTitle: { fontSize: 13, fontWeight: '800', color: '#92400e' },
+  cartGuardrailText: { fontSize: 12, color: '#78350f', marginTop: 2, lineHeight: 17 },
+  cartGuardrailBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#d97706', paddingVertical: 9, borderRadius: 10, marginTop: 10 },
+  cartGuardrailBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '800' },
   checkoutBtn: { backgroundColor: '#5138a1', paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
   checkoutBtnDisabled: { backgroundColor: '#d1d5db' },
   checkoutBtnText: { color: '#ffffff', fontSize: 18, fontWeight: '700' },

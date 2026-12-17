@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
+import { fetchAllPaged } from '../_lib/adminLookupCache';
 import {
   getCurrentMytYear,
   getMytYearBounds,
@@ -128,6 +129,7 @@ export default function AnnualClosingReport() {
   const [currentClosings, setCurrentClosings] = useState<ClosingRow[]>([]);
   const [yearTxs, setYearTxs] = useState<TxRow[]>([]);
   const [yearRequests, setYearRequests] = useState<RequestAuditRow[]>([]);
+  const [loadedRequestsYear, setLoadedRequestsYear] = useState<number | null>(null);
 
   const loadReport = useCallback(async (year: number) => {
     setLoading(true);
@@ -135,7 +137,7 @@ export default function AnnualClosingReport() {
     const supabase = createClient();
     const { startIso, endIso } = getMytYearBounds(year);
 
-    const [itemsRes, prevRes, currCloseRes, txRes, reqRes] = await Promise.all([
+    const [itemsRes, prevRes, currCloseRes, txRows] = await Promise.all([
       supabase
         .from('items')
         .select('id, item_code, name, unit, current_stock, unit_price, is_active')
@@ -148,35 +150,54 @@ export default function AnnualClosingReport() {
         .from('annual_stock_closings')
         .select('*')
         .eq('closing_year', year),
-      supabase
-        .from('inventory_transactions')
-        .select('id, item_id, transaction_type, quantity, unit_price, balance_after, reference_no, remarks, transaction_date')
-        .gte('transaction_date', startIso)
-        .lte('transaction_date', endIso)
-        .order('transaction_date', { ascending: true })
-        .order('id', { ascending: true })
-        .limit(10000),
-      supabase
-        .from('requests')
-        .select('id, status, bpsi_no, request_date, approved_at, received_at, departments(name, department_code), requester:users!requests_user_id_fkey(full_name)')
-        .gte('request_date', startIso)
-        .lte('request_date', endIso)
-        .neq('status', 'Cancelled')
-        .order('id', { ascending: true })
-        .limit(5000),
+      fetchAllPaged<TxRow>((from, to) =>
+        supabase
+          .from('inventory_transactions')
+          .select('id, item_id, transaction_type, quantity, unit_price, balance_after, reference_no, remarks, transaction_date')
+          .gte('transaction_date', startIso)
+          .lte('transaction_date', endIso)
+          .order('transaction_date', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
     ]);
 
     setItems(itemsRes.data ?? []);
     setPrevClosings(prevRes.data ?? []);
     setCurrentClosings(currCloseRes.data ?? []);
-    setYearTxs(txRes.data ?? []);
-    setYearRequests((reqRes.data as RequestAuditRow[]) ?? []);
+    setYearTxs(txRows);
+    setLoadedRequestsYear(null);
     setLoading(false);
   }, []);
 
   useEffect(() => {
     loadReport(selectedYear);
   }, [selectedYear, loadReport]);
+
+  // Lazy-load BPSI register requests only when the BPSI_REGISTER sub-view is opened
+  useEffect(() => {
+    if (subView !== 'BPSI_REGISTER' || loadedRequestsYear === selectedYear) return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { startIso, endIso } = getMytYearBounds(selectedYear);
+      const reqRes = await supabase
+        .from('requests')
+        .select('id, status, bpsi_no, request_date, approved_at, received_at, departments(name, department_code), requester:users!requests_user_id_fkey(full_name)')
+        .gte('request_date', startIso)
+        .lte('request_date', endIso)
+        .neq('status', 'Cancelled')
+        .order('id', { ascending: true })
+        .limit(5000);
+      if (!cancelled) {
+        setYearRequests((reqRes.data as RequestAuditRow[]) ?? []);
+        setLoadedRequestsYear(selectedYear);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subView, selectedYear, loadedRequestsYear]);
 
   const handleManualCloseYear = async (targetYear: number) => {
     setClosingRunning(true);
@@ -498,14 +519,14 @@ export default function AnnualClosingReport() {
   @page { size: A4 landscape; margin: 12mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; color: #111; margin: 0; }
-  .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #274c77; padding-bottom: 6px; margin-bottom: 10px; }
-  .hdr h1 { margin: 0; font-size: 13pt; color: #274c77; }
+  .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #5138a1; padding-bottom: 6px; margin-bottom: 10px; }
+  .hdr h1 { margin: 0; font-size: 13pt; color: #5138a1; }
   .hdr p { margin: 2px 0 0; font-size: 8.5pt; color: #475569; }
   table { width: 100%; border-collapse: collapse; }
   th, td { border: 1px solid #334155; padding: 4px 6px; }
-  th { background: #e7ecef; color: #274c77; font-weight: 700; text-align: center; font-size: 8pt; }
+  th { background: #f5f3ff; color: #5138a1; font-weight: 700; text-align: center; font-size: 8pt; }
   tr { page-break-inside: avoid; }
-  .total-row td { background: #e7ecef; border-top: 2px solid #274c77; font-size: 9pt; }
+  .total-row td { background: #f5f3ff; border-top: 2px solid #5138a1; font-size: 9pt; }
   .c { text-align: center; }
   .r { text-align: right; }
   .bold { font-weight: 700; }
@@ -537,9 +558,9 @@ export default function AnnualClosingReport() {
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#a3cef1] bg-white p-6 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#ede9fe] bg-white p-6 shadow-sm">
         <div>
-          <h2 className="text-xl font-bold text-[#274c77]">
+          <h2 className="text-xl font-bold text-[#5138a1]">
             Penyata Tahunan &amp; Daftar BPSI ({selectedYear})
           </h2>
           <p className="mt-0.5 text-xs text-slate-600">
@@ -557,13 +578,13 @@ export default function AnnualClosingReport() {
                 ? 'Cari KOD atau nama item...'
                 : 'Cari No. BPSI, TERIMA, KOD jabatan...'
             }
-            className="rounded-xl border border-[#a3cef1] bg-[#e7ecef]/40 px-3.5 py-2 text-xs font-medium text-[#274c77] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
+            className="rounded-xl border border-[#e9d5ff] bg-[#f5f3ff]/40 px-3.5 py-2 text-xs font-medium text-[#5138a1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6d55b8]"
           />
 
           <select
             value={selectedYear}
             onChange={(e) => setSelectedYear(Number(e.target.value))}
-            className="rounded-xl border border-[#6096ba] bg-white px-3.5 py-2 text-xs font-bold text-[#274c77] focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
+            className="rounded-xl border border-[#6d55b8] bg-white px-3.5 py-2 text-xs font-bold text-[#5138a1] focus:outline-none focus:ring-2 focus:ring-[#6d55b8]"
           >
             {years.map((yr) => (
               <option key={yr} value={yr}>
@@ -575,7 +596,7 @@ export default function AnnualClosingReport() {
           <select
             value={quarterFilter}
             onChange={(e) => setQuarterFilter(e.target.value as QuarterFilter)}
-            className="rounded-xl border border-[#6096ba] bg-white px-3.5 py-2 text-xs font-bold text-[#274c77] focus:outline-none focus:ring-2 focus:ring-[#6096ba]"
+            className="rounded-xl border border-[#6d55b8] bg-white px-3.5 py-2 text-xs font-bold text-[#5138a1] focus:outline-none focus:ring-2 focus:ring-[#6d55b8]"
           >
             {QUARTER_OPTIONS.map((qOpt) => (
               <option key={qOpt.id} value={qOpt.id}>
@@ -588,7 +609,7 @@ export default function AnnualClosingReport() {
             type="button"
             onClick={handleExportCsv}
             disabled={loading}
-            className="rounded-xl border border-[#6096ba] bg-white px-3.5 py-2 text-xs font-bold text-[#274c77] transition hover:bg-[#a3cef1]/25 disabled:opacity-50"
+            className="rounded-xl border border-[#6d55b8] bg-white px-3.5 py-2 text-xs font-bold text-[#5138a1] transition hover:bg-[#e9d5ff]/25 disabled:opacity-50"
           >
             Eksport CSV
           </button>
@@ -597,7 +618,7 @@ export default function AnnualClosingReport() {
             type="button"
             onClick={handlePrintAuditReport}
             disabled={loading}
-            className="rounded-xl bg-[#6096ba] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#274c77] disabled:opacity-50"
+            className="rounded-xl bg-[#6d55b8] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#5138a1] disabled:opacity-50"
           >
             Cetak Audit (A4)
           </button>
@@ -607,7 +628,7 @@ export default function AnnualClosingReport() {
               type="button"
               disabled={closingRunning}
               onClick={() => handleManualCloseYear(selectedYear)}
-              className="rounded-xl bg-[#274c77] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1e3b5c] disabled:opacity-50"
+              className="rounded-xl bg-[#5138a1] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#432b85] disabled:opacity-50"
             >
               {closingRunning ? 'Menutup Akaun...' : `Kunci Baki Akhir ${selectedYear}`}
             </button>
@@ -616,21 +637,21 @@ export default function AnnualClosingReport() {
       </div>
 
       {message && (
-        <div className="rounded-2xl border border-[#6096ba] bg-[#a3cef1]/30 px-4 py-3 text-xs font-semibold text-[#274c77]">
+        <div className="rounded-2xl border border-[#6d55b8] bg-[#e9d5ff]/30 px-4 py-3 text-xs font-semibold text-[#5138a1]">
           {message}
         </div>
       )}
 
       {/* Sub-view Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2 rounded-2xl border border-[#a3cef1] bg-white p-1.5 shadow-sm">
+        <div className="flex gap-2 rounded-2xl border border-[#e9d5ff] bg-white p-1.5 shadow-sm">
           <button
             type="button"
             onClick={() => setSubView('STOCK_STATEMENT')}
             className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
               subView === 'STOCK_STATEMENT'
-                ? 'bg-[#274c77] text-white shadow'
-                : 'text-[#274c77] hover:bg-[#a3cef1]/25'
+                ? 'bg-[#5138a1] text-white shadow'
+                : 'text-[#5138a1] hover:bg-[#e9d5ff]/25'
             }`}
           >
             Penyata Kedudukan Stok ({reportRows.length} Item)
@@ -640,13 +661,13 @@ export default function AnnualClosingReport() {
             onClick={() => setSubView('BPSI_REGISTER')}
             className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
               subView === 'BPSI_REGISTER'
-                ? 'bg-[#274c77] text-white shadow'
-                : 'text-[#274c77] hover:bg-[#a3cef1]/25'
+                ? 'bg-[#5138a1] text-white shadow'
+                : 'text-[#5138a1] hover:bg-[#e9d5ff]/25'
             }`}
           >
             <span>Daftar BPSI &amp; Rekod Terimaan ({bpsiRows.length})</span>
             {bpsiSummary.missingBpsi > 0 && (
-              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-[#274c77]">
+              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-[#5138a1]">
                 {bpsiSummary.missingBpsi} Tiada BPSI
               </span>
             )}
@@ -656,8 +677,8 @@ export default function AnnualClosingReport() {
         <span
           className={`rounded-full px-3.5 py-1.5 text-[11px] font-bold ${
             isYearClosed && quarterFilter === 'ALL'
-              ? 'bg-[#274c77] text-white'
-              : 'border border-[#a3cef1] bg-white text-[#274c77]'
+              ? 'bg-[#5138a1] text-white'
+              : 'border border-[#e9d5ff] bg-white text-[#5138a1]'
           }`}
         >
           {isYearClosed && quarterFilter === 'ALL'
@@ -671,24 +692,24 @@ export default function AnnualClosingReport() {
         <>
           {/* Summary Strip */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Baki Bawa Hadapan</p>
-              <p className="mt-1 text-2xl font-extrabold text-[#274c77]">{totals.opening}</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Baki Bawa Hadapan</p>
+              <p className="mt-1 text-2xl font-extrabold text-[#5138a1]">{totals.opening}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Terima ({quarterFilter === 'ALL' ? selectedYear : quarterFilter})</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Terima ({quarterFilter === 'ALL' ? selectedYear : quarterFilter})</p>
               <p className="mt-1 text-2xl font-extrabold text-emerald-700">+{totals.in}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Keluar ({quarterFilter === 'ALL' ? selectedYear : quarterFilter})</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Keluar ({quarterFilter === 'ALL' ? selectedYear : quarterFilter})</p>
               <p className="mt-1 text-2xl font-extrabold text-rose-600">-{totals.out}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Baki Akhir</p>
-              <p className="mt-1 text-2xl font-extrabold text-[#274c77]">{totals.closing}</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Baki Akhir</p>
+              <p className="mt-1 text-2xl font-extrabold text-[#5138a1]">{totals.closing}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-[#274c77] p-4 text-white shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#a3cef1]">Nilai Baki (RM)</p>
+            <div className="rounded-2xl border border-[#e9d5ff]/80 bg-[#5138a1] p-4 text-white shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#e9d5ff]">Nilai Baki (RM)</p>
               <p className="mt-1 text-2xl font-extrabold">
                 {totals.value.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>
@@ -696,21 +717,21 @@ export default function AnnualClosingReport() {
           </div>
 
           {/* Main Audit Table */}
-          <div className="overflow-hidden rounded-3xl border border-[#a3cef1] bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-[#e7ecef] px-6 py-4">
-              <p className="text-xs font-bold text-[#274c77]">
+          <div className="overflow-hidden rounded-2xl border border-[#ede9fe] bg-white shadow-sm">
+            <div className="flex items-center justify-between border-b border-[#f5f3ff] px-6 py-4">
+              <p className="text-xs font-bold text-[#5138a1]">
                 Senarai Item ({reportRows.length} daripada {items.length} item · KOD Menaik)
               </p>
             </div>
 
             {loading ? (
-              <div className="p-10 text-center text-xs font-semibold text-[#6096ba]">
+              <div className="p-10 text-center text-xs font-semibold text-[#6d55b8]">
                 Memuatkan penyata tahun {selectedYear}...
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#e7ecef]/70 text-[11px] font-bold uppercase tracking-wider text-[#274c77]">
+                  <thead className="bg-[#f5f3ff]/70 text-[11px] font-bold uppercase tracking-wider text-[#5138a1]">
                     <tr>
                       <th className="px-4 py-3">KOD</th>
                       <th className="px-4 py-3">Perihal Stok</th>
@@ -722,10 +743,10 @@ export default function AnnualClosingReport() {
                       <th className="px-4 py-3 text-right">Nilai (RM)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e7ecef]">
+                  <tbody className="divide-y divide-[#f5f3ff]">
                     {reportRows.map((row) => (
-                      <tr key={row.item.id} className="transition hover:bg-[#a3cef1]/15">
-                        <td className="px-4 py-3 font-mono font-bold text-[#274c77]">{row.item.item_code}</td>
+                      <tr key={row.item.id} className="transition hover:bg-[#e9d5ff]/15">
+                        <td className="px-4 py-3 font-mono font-bold text-[#5138a1]">{row.item.item_code}</td>
                         <td className="px-4 py-3 font-medium text-slate-700">{row.item.name}</td>
                         <td className="px-4 py-3 text-center text-slate-500">{row.item.unit}</td>
                         <td className="px-4 py-3 text-right font-semibold text-slate-600">{row.openingQty}</td>
@@ -735,15 +756,15 @@ export default function AnnualClosingReport() {
                         <td className="px-4 py-3 text-right font-semibold text-rose-600">
                           {row.totalOut > 0 ? `-${row.totalOut}` : '0'}
                         </td>
-                        <td className="px-4 py-3 text-right font-extrabold text-[#274c77]">{row.closingQty}</td>
-                        <td className="px-4 py-3 text-right font-semibold text-[#6096ba]">
+                        <td className="px-4 py-3 text-right font-extrabold text-[#5138a1]">{row.closingQty}</td>
+                        <td className="px-4 py-3 text-right font-semibold text-[#6d55b8]">
                           {row.closingValue.toFixed(2)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="border-t-2 border-[#274c77] bg-[#e7ecef]/80 text-xs font-extrabold text-[#274c77]">
+                    <tr className="border-t-2 border-[#5138a1] bg-[#f5f3ff]/80 text-xs font-extrabold text-[#5138a1]">
                       <td colSpan={3} className="px-4 py-3.5 text-right uppercase">
                         Jumlah Keseluruhan ({reportRows.length} Item)
                       </td>
@@ -766,24 +787,24 @@ export default function AnnualClosingReport() {
         <div className="space-y-6">
           {/* BPSI & Receipt Summary Strip */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Jumlah Permohonan</p>
-              <p className="mt-1 text-2xl font-extrabold text-[#274c77]">{bpsiSummary.totalRequests}</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Jumlah Permohonan</p>
+              <p className="mt-1 text-2xl font-extrabold text-[#5138a1]">{bpsiSummary.totalRequests}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Lengkap No. BPSI</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Lengkap No. BPSI</p>
               <p className="mt-1 text-2xl font-extrabold text-emerald-700">{bpsiSummary.withBpsi}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Belum Ada No. BPSI</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Belum Ada No. BPSI</p>
               <p className="mt-1 text-2xl font-extrabold text-amber-600">{bpsiSummary.missingBpsi}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-white p-4 shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#6096ba]">Rekod Terimaan Stok</p>
-              <p className="mt-1 text-2xl font-extrabold text-[#274c77]">{bpsiSummary.receiptCount}</p>
+            <div className="rounded-2xl border border-[#ede9fe] bg-white p-4 shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#6d55b8]">Rekod Terimaan Stok</p>
+              <p className="mt-1 text-2xl font-extrabold text-[#5138a1]">{bpsiSummary.receiptCount}</p>
             </div>
-            <div className="rounded-2xl border border-[#a3cef1]/80 bg-[#274c77] p-4 text-white shadow-sm">
-              <p className="text-[11px] font-bold uppercase text-[#a3cef1]">Nilai Terimaan (RM)</p>
+            <div className="rounded-2xl border border-[#e9d5ff]/80 bg-[#5138a1] p-4 text-white shadow-sm">
+              <p className="text-[11px] font-bold uppercase text-[#e9d5ff]">Nilai Terimaan (RM)</p>
               <p className="mt-1 text-2xl font-extrabold">
                 {bpsiSummary.totalReceiptValue.toLocaleString('en-MY', {
                   minimumFractionDigits: 2,
@@ -794,15 +815,15 @@ export default function AnnualClosingReport() {
           </div>
 
           {/* Table A: Daftar No. BPSI Mengikut KOD Jabatan */}
-          <div className="overflow-hidden rounded-3xl border border-[#a3cef1] bg-white shadow-sm">
-            <div className="border-b border-[#e7ecef] px-6 py-4">
-              <h3 className="text-sm font-bold text-[#274c77]">
+          <div className="overflow-hidden rounded-2xl border border-[#ede9fe] bg-white shadow-sm">
+            <div className="border-b border-[#f5f3ff] px-6 py-4">
+              <h3 className="text-sm font-bold text-[#5138a1]">
                 Daftar No. BPSI &amp; Pengeluaran Stok ({bpsiRows.length} Rekod · Susunan KOD Jabatan Menaik)
               </h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#e7ecef]/70 text-[11px] font-bold uppercase tracking-wider text-[#274c77]">
+                <thead className="bg-[#f5f3ff]/70 text-[11px] font-bold uppercase tracking-wider text-[#5138a1]">
                   <tr>
                     <th className="px-4 py-3">No. BPSI</th>
                     <th className="px-4 py-3">ID</th>
@@ -813,7 +834,7 @@ export default function AnnualClosingReport() {
                     <th className="px-4 py-3 text-center">Tarikh Terima</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e7ecef]">
+                <tbody className="divide-y divide-[#f5f3ff]">
                   {bpsiRows.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
@@ -826,10 +847,10 @@ export default function AnnualClosingReport() {
                       const reqUser = Array.isArray(r.requester) ? r.requester[0] : r.requester;
                       const needsBpsi = r.status === 'Received' && !(r.bpsi_no ?? '').trim();
                       return (
-                        <tr key={r.id} className="transition hover:bg-[#a3cef1]/15">
+                        <tr key={r.id} className="transition hover:bg-[#e9d5ff]/15">
                           <td className="px-4 py-3 font-mono font-bold">
                             {r.bpsi_no ? (
-                              <span className="rounded-lg border border-[#a3cef1] bg-[#e7ecef]/70 px-2.5 py-1 text-[#274c77]">
+                              <span className="rounded-lg border border-[#e9d5ff] bg-[#f5f3ff]/70 px-2.5 py-1 text-[#5138a1]">
                                 {r.bpsi_no}
                               </span>
                             ) : needsBpsi ? (
@@ -840,14 +861,14 @@ export default function AnnualClosingReport() {
                               <span className="text-slate-400">-</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 font-mono font-semibold text-[#6096ba]">#{r.id}</td>
+                          <td className="px-4 py-3 font-mono font-semibold text-[#6d55b8]">#{r.id}</td>
                           <td className="px-4 py-3">
-                            <span className="font-bold text-[#274c77]">
+                            <span className="font-bold text-[#5138a1]">
                               {dept?.department_code ? `${dept.department_code} · ` : ''}
                             </span>
                             <span className="text-slate-700">{dept?.name || '-'}</span>
                           </td>
-                          <td className="px-4 py-3 font-medium text-[#274c77]">{reqUser?.full_name || '-'}</td>
+                          <td className="px-4 py-3 font-medium text-[#5138a1]">{reqUser?.full_name || '-'}</td>
                           <td className="px-4 py-3 text-center">
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -855,7 +876,7 @@ export default function AnnualClosingReport() {
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : r.status === 'Rejected'
                                   ? 'bg-rose-100 text-rose-800'
-                                  : 'bg-[#a3cef1]/45 text-[#274c77]'
+                                  : 'bg-[#e9d5ff]/45 text-[#5138a1]'
                               }`}
                             >
                               {r.status}
@@ -873,15 +894,15 @@ export default function AnnualClosingReport() {
           </div>
 
           {/* Table B: Daftar Terimaan Stok Masuk (TERIMA / BAKI-AWAL) */}
-          <div className="overflow-hidden rounded-3xl border border-[#a3cef1] bg-white shadow-sm">
-            <div className="border-b border-[#e7ecef] px-6 py-4">
-              <h3 className="text-sm font-bold text-[#274c77]">
+          <div className="overflow-hidden rounded-2xl border border-[#ede9fe] bg-white shadow-sm">
+            <div className="border-b border-[#f5f3ff] px-6 py-4">
+              <h3 className="text-sm font-bold text-[#5138a1]">
                 Daftar Rekod Terimaan Stok Masuk ({receiptTxRows.length} Transaksi · Susunan KOD Item Menaik)
               </h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#e7ecef]/70 text-[11px] font-bold uppercase tracking-wider text-[#274c77]">
+                <thead className="bg-[#f5f3ff]/70 text-[11px] font-bold uppercase tracking-wider text-[#5138a1]">
                   <tr>
                     <th className="px-4 py-3">No. Rujukan Terimaan</th>
                     <th className="px-4 py-3">KOD Item</th>
@@ -892,7 +913,7 @@ export default function AnnualClosingReport() {
                     <th className="px-4 py-3 text-center">Tarikh</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e7ecef]">
+                <tbody className="divide-y divide-[#f5f3ff]">
                   {receiptTxRows.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
@@ -908,18 +929,18 @@ export default function AnnualClosingReport() {
                           : Number(item?.unit_price ?? 0);
                       const rowValue = tx.quantity * effectivePrice;
                       return (
-                        <tr key={tx.id} className="transition hover:bg-[#a3cef1]/15">
-                          <td className="px-4 py-3 font-mono font-bold text-[#274c77]">
+                        <tr key={tx.id} className="transition hover:bg-[#e9d5ff]/15">
+                          <td className="px-4 py-3 font-mono font-bold text-[#5138a1]">
                             {tx.reference_no || `TX-${tx.id}`}
                           </td>
-                          <td className="px-4 py-3 font-mono font-bold text-[#6096ba]">
+                          <td className="px-4 py-3 font-mono font-bold text-[#6d55b8]">
                             {item?.item_code || '-'}
                           </td>
-                          <td className="px-4 py-3 font-medium text-[#274c77]">{item?.name || '-'}</td>
+                          <td className="px-4 py-3 font-medium text-[#5138a1]">{item?.name || '-'}</td>
                           <td className="px-4 py-3 text-right font-bold text-emerald-700">
                             +{tx.quantity} {item?.unit || ''}
                           </td>
-                          <td className="px-4 py-3 text-right font-semibold text-[#274c77]">
+                          <td className="px-4 py-3 text-right font-semibold text-[#5138a1]">
                             {rowValue.toFixed(2)}
                           </td>
                           <td className="px-4 py-3 text-slate-600">{tx.remarks || '-'}</td>

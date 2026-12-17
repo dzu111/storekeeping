@@ -6,7 +6,7 @@ import { processRequest } from './action';
 import { createClient } from '../../../../lib/supabase/client';
 
 const glass =
-  'rounded-[32px] border border-[#a3cef1]/80 bg-[#e7ecef]/75 backdrop-blur-xl shadow-[0_10px_40px_-10px_rgba(39,76,119,0.20)]';
+  'rounded-[32px] border border-[#e9d5ff]/80 bg-[#f5f3ff]/75 backdrop-blur-xl shadow-[0_10px_40px_-10px_rgba(39,76,119,0.20)]';
 
 type ItemInfo = { name: string; item_code: string; current_stock: number; unit: string };
 type Row = {
@@ -147,11 +147,11 @@ export default function ApprovalClient({
   return (
     <>
       {/* ---------------- LEFT: items ---------------- */}
-      <section className={`${glass} p-6 lg:p-8`}>
-        <div className="mb-6 flex items-baseline justify-between">
-          <h2 className="text-2xl font-bold text-[#274c77]">Senarai Item</h2>
+      <section className={`${glass} min-w-0 p-4 sm:p-6 lg:p-8`}>
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xl font-bold text-[#5138a1] sm:text-2xl">Senarai Item</h2>
           <p className="text-sm text-slate-600">
-            Diluluskan <span className="font-bold text-[#274c77]">{totalApproved}</span> / Dimohon {totalRequested} unit
+            Diluluskan <span className="font-bold text-[#5138a1]">{totalApproved}</span> / Dimohon {totalRequested} unit
           </p>
         </div>
 
@@ -163,7 +163,7 @@ export default function ApprovalClient({
         ) : (
           <div className="overflow-x-auto rounded-2xl bg-white/85 p-4 shadow-sm">
             <table className="w-full text-left text-sm text-slate-600">
-              <thead className="border-b border-[#a3cef1]/70 text-xs font-bold uppercase tracking-wider text-[#6096ba]">
+              <thead className="border-b border-[#e9d5ff]/70 text-xs font-bold uppercase tracking-wider text-[#6d55b8]">
                 <tr>
                   <th className="pb-3">Item</th>
                   <th className="pb-3 text-center">Dimohon</th>
@@ -172,14 +172,14 @@ export default function ApprovalClient({
                   <th className="pb-3 pl-3">Catatan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#e7ecef]">
+              <tbody className="divide-y divide-[#f5f3ff]">
                 {rows.map((r) => {
                   const short = r.stock < r.requested;
                   return (
-                    <tr key={r.id} className="transition-colors hover:bg-[#a3cef1]/15">
+                    <tr key={r.id} className="transition-colors hover:bg-[#e9d5ff]/15">
                       <td className="py-4 pr-3">
-                        <p className="font-semibold text-[#274c77]">{r.name}</p>
-                        <p className="text-xs text-[#6096ba]">
+                        <p className="font-semibold text-[#5138a1]">{r.name}</p>
+                        <p className="text-xs text-[#6d55b8]">
                           {r.code} · Stok semasa {r.stock} {r.unit}
                         </p>
                         {!readOnly && short && (
@@ -189,11 +189,11 @@ export default function ApprovalClient({
                         )}
                       </td>
                       <td className="py-4 text-center">
-                        <span className="text-lg font-bold text-[#274c77]">{r.requested}</span>
+                        <span className="text-lg font-bold text-[#5138a1]">{r.requested}</span>
                       </td>
                       <td className="py-4 text-center">
                         {readOnly ? (
-                          <span className="text-lg font-bold text-[#274c77]">{r.approved}</span>
+                          <span className="text-lg font-bold text-[#5138a1]">{r.approved}</span>
                         ) : (
                           <div className="flex items-center justify-center gap-3">
                             <button
@@ -201,17 +201,17 @@ export default function ApprovalClient({
                               aria-label="Kurang"
                               disabled={loading || r.approved <= 0}
                               onClick={() => setQty(r.id, r.approved - 1)}
-                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#6096ba]/50 bg-white font-bold text-[#274c77] shadow-sm transition hover:bg-[#a3cef1]/30 disabled:opacity-30"
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#6d55b8]/50 bg-white font-bold text-[#5138a1] shadow-sm transition hover:bg-[#e9d5ff]/30 disabled:opacity-30"
                             >
                               −
                             </button>
-                            <span className="w-8 text-center text-lg font-bold text-[#274c77]">{r.approved}</span>
+                            <span className="w-8 text-center text-lg font-bold text-[#5138a1]">{r.approved}</span>
                             <button
                               type="button"
                               aria-label="Tambah"
                               disabled={loading || r.approved >= r.max}
                               onClick={() => setQty(r.id, r.approved + 1)}
-                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#6096ba]/50 bg-white font-bold text-[#274c77] shadow-sm transition hover:bg-[#a3cef1]/30 disabled:opacity-30"
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#6d55b8]/50 bg-white font-bold text-[#5138a1] shadow-sm transition hover:bg-[#e9d5ff]/30 disabled:opacity-30"
                             >
                               +
                             </button>
@@ -220,7 +220,7 @@ export default function ApprovalClient({
                       </td>
                       {status === 'Received' && (
                         <td className="py-4 text-center">
-                          <span className={`text-lg font-bold ${r.received < r.approved ? 'text-rose-600' : 'text-[#274c77]'}`}>
+                          <span className={`text-lg font-bold ${r.received < r.approved ? 'text-rose-600' : 'text-[#5138a1]'}`}>
                             {r.received}
                           </span>
                         </td>
@@ -240,8 +240,8 @@ export default function ApprovalClient({
                             disabled={loading}
                             onChange={(e) => setNote(r.id, e.target.value)}
                             placeholder={r.approved < r.requested ? 'Wajib: sebab dikurangkan' : 'Pilihan'}
-                            className={`w-full min-w-[150px] rounded-lg border bg-white px-3 py-1.5 text-xs text-[#274c77] focus:outline-none focus:ring-2 focus:ring-[#6096ba] ${
-                              r.approved < r.requested && !r.note.trim() ? 'border-amber-400' : 'border-[#a3cef1]'
+                            className={`w-full min-w-[150px] rounded-lg border bg-white px-3 py-1.5 text-xs text-[#5138a1] focus:outline-none focus:ring-2 focus:ring-[#6d55b8] ${
+                              r.approved < r.requested && !r.note.trim() ? 'border-amber-400' : 'border-[#e9d5ff]'
                             }`}
                           />
                         )}
@@ -256,18 +256,10 @@ export default function ApprovalClient({
       </section>
 
       {/* ---------------- RIGHT: actions ---------------- */}
-      <section className={`${glass} flex flex-col justify-between gap-4 p-6`}>
-        <a
-          href={`/dashboard/requests/${requestId}/kewps8`}
-          target="_blank"
-          rel="noreferrer"
-          className="block w-full rounded-2xl border border-[#6096ba]/50 bg-white py-3 text-center text-sm font-bold text-[#274c77] shadow-sm transition hover:border-[#274c77] hover:bg-[#a3cef1]/25"
-        >
-          Lihat / Cetak Borang KEW.PS-8
-        </a>
+      <section className={`${glass} flex flex-col justify-between gap-4 p-5 sm:p-6`}>
         {readOnly ? (
-          <div className="my-auto rounded-2xl border border-[#a3cef1]/70 bg-white/85 p-5 text-center text-sm text-slate-600">
-            <p className="font-bold text-[#274c77]">Permohonan ini telah diproses.</p>
+          <div className="my-auto rounded-2xl border border-[#e9d5ff]/70 bg-white/85 p-5 text-center text-sm text-slate-600">
+            <p className="font-bold text-[#5138a1]">Permohonan ini telah diproses.</p>
             <p className="mt-1 text-xs">Tiada tindakan lanjut diperlukan di halaman ini.</p>
           </div>
         ) : rejectMode ? (
@@ -288,7 +280,7 @@ export default function ApprovalClient({
                   setError('');
                 }}
                 disabled={loading}
-                className="flex-1 rounded-xl border border-[#6096ba]/40 bg-white py-3 text-sm font-semibold text-[#274c77] transition hover:bg-[#e7ecef] disabled:opacity-50"
+                className="flex-1 rounded-xl border border-[#6d55b8]/40 bg-white py-3 text-sm font-semibold text-[#5138a1] transition hover:bg-[#f5f3ff] disabled:opacity-50"
               >
                 Batal
               </button>
@@ -309,8 +301,8 @@ export default function ApprovalClient({
               </p>
             )}
 
-            <div className="rounded-2xl border border-[#a3cef1] bg-white/90 p-3.5">
-              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#6096ba]">
+            <div className="rounded-2xl border border-[#e9d5ff] bg-white/90 p-3.5">
+              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#6d55b8]">
                 Tandatangan Pegawai Pelulus
               </p>
               {signature === undefined ? (
@@ -323,7 +315,7 @@ export default function ApprovalClient({
                     alt="Tandatangan"
                     className="h-12 object-contain"
                   />
-                  <p className="mt-1 text-xs font-semibold text-[#274c77]">{signerName}</p>
+                  <p className="mt-1 text-xs font-semibold text-[#5138a1]">{signerName}</p>
                   <p className="text-[11px] text-slate-500">
                     Akan dicop pada borang bersama tarikh dan masa kelulusan.
                   </p>
@@ -350,7 +342,7 @@ export default function ApprovalClient({
               onClick={handleApprove}
               disabled={loading || allZero || !signature}
               className={`w-full rounded-2xl py-3.5 text-sm font-bold text-white shadow-lg transition hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0 ${
-                isPartial ? 'bg-amber-500 hover:bg-amber-600' : 'bg-[#274c77] hover:bg-[#1e3b5c]'
+                isPartial ? 'bg-amber-500 hover:bg-amber-600' : 'bg-[#5138a1] hover:bg-[#432b85]'
               }`}
             >
               {loading ? 'Memproses...' : isPartial ? 'Lulus Sebahagian' : 'Luluskan Permohonan'}

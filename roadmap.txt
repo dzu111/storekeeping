@@ -1,0 +1,36 @@
+Phase 2: Restructure the Admin Side for Sub-Second (<1s) Loads
+Audit & eliminate client-side waterfall queries: Replace sequential client-side useEffect Supabase fetches with Next.js Server Components (Promise.all parallel fetches) or consolidated PostgreSQL RPCs (similar to dashboard_stats and get_kad_stok_summaries), cutting round-trips to a single payload per route.
+
+Add targeted database indexes & pagination: Verify composite indexes exist on inventory_transactions(item_id, transaction_date DESC, id DESC), requests(status, request_date DESC), and request_items(request_id), and paginate large tables (items, inventory_transactions, requests) instead of fetching all rows at once.
+
+Cache slow-changing reference data & add instant UI states: Cache categories, cabinets, and departments (or load them once in a shared layout/provider), add loading.tsx skeletons and optimistic UI updates on request approvals (approve_request_lines), and remove heavy synchronous PDF/Excel generation from initial page load (lazy-load on button click).
+
+Phase 3: Build the Web-Based User (Staff) Portal (apps/web)
+Design this specifically for multi-generational usability at Majlis Daerah Raub (large touch/click targets, high-contrast Malay labels, zero clutter, mobile-browser friendly):
+
+Role-based routing & layout: Route User roles into a dedicated /staff (or /permohonan) portal in apps/web—keeping Officer/Admin routes protected while allowing Officers/Admins to switch to User view if they need to request stationery.
+
+Visual Item Catalog & Cart (replacing mobile-only UX on web):
+
+Large item cards with photos, item_code, cabinet location (Almari), available stock badge, and plain-language search/category filters.
+
+Sticky/slide-over request cart (Permohonan Baharu) calling your existing submit_request RPC directly.
+
+My Requests & One-Click Receipt Confirmation (KEW.PS-8):
+
+Simple status tracker (Pending → Approved → Received / Rejected) with clear instructions ("Sedia diambil di Stor Pusat").
+
+Web confirmation modal calling confirm_receipt (with discrepancy reporting if received quantity < approved quantity) and a button to view/print their get_kewps8 slip.
+
+Guided First-Time Setup (Digital Signature): Prompt staff on first login to draw or upload their signature_data in their profile so submit_request and confirm_receipt work smoothly without errors.
+
+Phase 4: What Else Makes This a Complete, Production-Ready Product
+Automated Annual Closing & Audit Readiness (KEW.PS-3 / KEW.PS-8): Wire up an Admin UI trigger (and scheduled check) for run_annual_stock_closing(p_year) at year-end, plus batch PDF/Excel export for quarterly (SUKU 1–4) and annual Treasury store audits.
+
+Low-Stock & Reorder Alerts (Paras Minimum / Menokok): Surface automatic dashboard alerts and optional email/in-app notifications when current_stock <= paras_min (using the thresholds already computed in get_kad_stok_summaries).
+
+Physical Stocktake / Pelarasan Stok Workflow (KEW.PS-10 / Pelarasan): Add an Admin modal to record audited stock adjustments (ADJUSTMENT with mandatory reason and officer activity log) so storekeepers never need raw SQL when physical counts differ.
+
+End-to-End RLS Security & Multi-Role UAT: Test every RLS policy across User, Officer, and Admin accounts in Firefox Multi-Account Containers (verifying guard_requests_transitions, guard_users_privileged, and guard_items_stock cannot be bypassed from browser DevTools).
+
+Bilingual/Malay User Manual & FYP Handover Package: Add a built-in Panduan Pengguna help drawer in apps/web (for non-technical staff across age groups) alongside a clean demo seed/test checklist for your Expo Go + Web FYP presentation.

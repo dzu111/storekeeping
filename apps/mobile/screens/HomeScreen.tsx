@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -11,9 +11,11 @@ import {
   Modal,
   LayoutAnimation,
   TextInput,
+  RefreshControl,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
+import { triggerMobileNotificationEmail } from '../lib/triggerNotificationEmail';
 import { DEPARTMENTS } from './SignUpScreen';
 
 const AVATARS = [
@@ -28,32 +30,126 @@ const AVATARS = [
 type VerifyLine = {
   id: number;
   name: string;
+  code: string;
   unit: string;
   qtyRequested: number;
   qtyApproved: number;
   qtyReceived: number;
+  note: string;
 };
 
-export default function HomeScreen({ userProfile, openQuantityModal }: any) {
+export default function HomeScreen({
+  userProfile,
+  openQuantityModal,
+  navigateTo,
+  onRefreshProfile,
+  onReorderRequest,
+}: any) {
   const [requests, setRequests] = useState<any[]>([]);
   const [hotItems, setHotItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [currentAvatar, setCurrentAvatar] = useState('default');
   const [expandedRequestId, setExpandedRequestId] = useState<number | null>(null);
+  const [reorderingId, setReorderingId] = useState<number | null>(null);
 
-  // Verification Modal States
+  // Verification Modal States (KEW.PS-8 Perakuan Penerimaan)
   const [verifyingReq, setVerifyingReq] = useState<any | null>(null);
   const [verifyLines, setVerifyLines] = useState<VerifyLine[]>([]);
   const [discrepancyNote, setDiscrepancyNote] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, [userProfile]);
+  const fetchDashboardData = useCallback(
+    async (mode: 'initial' | 'silent' | 'refresh' = 'initial') => {
+      if (!userProfile || !userProfile.id) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
 
-  // Live updates: when an officer approves or rejects one of MY requests, refresh the list
-  // without the user pressing anything. RLS means only this user's own requests arrive.
+      if (mode === 'initial') setLoading(true);
+      if (mode === 'refresh') setRefreshing(true);
+      if (userProfile.avatar) setCurrentAvatar(userProfile.avatar);
+
+      const reqsRes = await supabase
+        .from('requests')
+        .select(`
+          id,
+          status,
+          bpsi_no,
+          remarks,
+          request_date,
+          approved_at,
+          received_at,
+          has_discrepancy,
+          request_items (
+            id,
+            item_id,
+            qty_requested,
+            qty_approved,
+            qty_received,
+            note_requester,
+            note_officer,
+            note_receipt,
+            items (name, unit, item_code)
+          )
+        `)
+        .eq('user_id', userProfile.id)
+        .order('request_date', { ascending: false })
+        .limit(50);
+
+      let loadedRequests: any[] = [];
+      if (reqsRes.error) {
+        console.error('Ralat memuat turun permohonan:', reqsRes.error.message);
+      } else if (reqsRes.data) {
+        loadedRequests = reqsRes.data;
+        setRequests(loadedRequests);
+      }
+
+      // Compute frequently requested items from user history (keep out-of-stock items so Habis Stok badge shows)
+      const freq = new Map<number, number>();
+      loadedRequests.forEach((r: any) =>
+        (r.request_items || []).forEach((ri: any) => {
+          if (ri.item_id) freq.set(ri.item_id, (freq.get(ri.item_id) ?? 0) + 1);
+        })
+      );
+      const topIds = Array.from(freq.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([id]) => id);
+
+      let fetchedHot: any[] = [];
+      if (topIds.length > 0) {
+        const { data } = await supabase
+          .from('items')
+          .select('id, item_code, name, current_stock, unit')
+          .eq('is_active', true)
+          .in('id', topIds);
+        fetchedHot = (data ?? []).sort((a: any, b: any) => topIds.indexOf(a.id) - topIds.indexOf(b.id));
+      }
+      if (fetchedHot.length === 0) {
+        const { data } = await supabase
+          .from('items')
+          .select('id, item_code, name, current_stock, unit')
+          .eq('is_active', true)
+          .order('name', { ascending: true })
+          .limit(8);
+        fetchedHot = data ?? [];
+      }
+      setHotItems(fetchedHot);
+
+      setLoading(false);
+      setRefreshing(false);
+    },
+    [userProfile]
+  );
+
+  useEffect(() => {
+    fetchDashboardData('initial');
+  }, [fetchDashboardData]);
+
+  // Live updates when Officer approves or rejects user's requests
   useEffect(() => {
     if (!userProfile?.id) return;
     const channel = supabase
@@ -61,48 +157,13 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'requests', filter: `user_id=eq.${userProfile.id}` },
-        () => fetchDashboardData(true)
+        () => fetchDashboardData('silent')
       )
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [userProfile?.id]);
-
-  const fetchDashboardData = async (silent = false) => {
-    if (!userProfile || !userProfile.id) {
-      setLoading(false);
-      return;
-    }
-
-    if (!silent) setLoading(true);
-    if (userProfile.avatar) setCurrentAvatar(userProfile.avatar);
-
-    const { data: items } = await supabase.from('items').select('*').eq('is_active', true).limit(5);
-    if (items) setHotItems(items);
-
-    const { data: reqs, error } = await supabase
-      .from('requests')
-      .select(`
-        id,
-        status,
-        request_date,
-        approved_at,
-        received_at,
-        has_discrepancy,
-        request_items ( id, item_id, qty_requested, qty_approved, qty_received, items (name, unit, item_code) )
-      `)
-      .eq('user_id', userProfile.id)
-      .order('request_date', { ascending: false });
-
-    if (error) {
-      console.error('Ralat memuat turun permohonan:', error.message);
-    } else if (reqs) {
-      setRequests(reqs);
-    }
-
-    setLoading(false);
-  };
+  }, [userProfile?.id, fetchDashboardData]);
 
   const updateAvatar = async (avatarId: string) => {
     if (!userProfile || !userProfile.id) {
@@ -114,7 +175,6 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
     setShowAvatarModal(false);
 
     const { error } = await supabase.from('users').update({ avatar: avatarId }).eq('id', userProfile.id);
-
     if (error) {
       console.error('Avatar error:', error);
       Alert.alert('Ralat', 'Gagal menukar gambar profil.');
@@ -128,10 +188,10 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
         text: 'Ya, Batal',
         style: 'destructive',
         onPress: async () => {
-  const { error } = await supabase.rpc('cancel_request', { p_request_id: id });
-  if (error) Alert.alert('Ralat', error.message);
-  else fetchDashboardData();
-},
+          const { error } = await supabase.rpc('cancel_request', { p_request_id: id });
+          if (error) Alert.alert('Ralat', error.message);
+          else fetchDashboardData('silent');
+        },
       },
     ]);
   };
@@ -149,10 +209,12 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
       return {
         id: ri.id,
         name: ri.items?.name || 'Item tidak dijumpai',
+        code: ri.items?.item_code || '',
         unit: ri.items?.unit || '',
         qtyRequested: requested,
         qtyApproved: approved,
         qtyReceived: approved, // Default to full approved quantity
+        note: ri.note_receipt ?? '',
       };
     });
 
@@ -172,12 +234,22 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
     );
   };
 
-    const hasDiscrepancy = verifyLines.some((l) => l.qtyReceived < l.qtyApproved);
+  const updateVerifyLineNote = (lineId: number, text: string) => {
+    setVerifyLines((prev) => prev.map((l) => (l.id === lineId ? { ...l, note: text } : l)));
+  };
+
+  const hasDiscrepancy = verifyLines.some((l) => l.qtyReceived < l.qtyApproved);
+  const missingShortLineNote = verifyLines.some(
+    (l) => l.qtyReceived < l.qtyApproved && !l.note.trim()
+  );
 
   const submitVerification = async () => {
     if (!verifyingReq) return;
-    if (hasDiscrepancy && !discrepancyNote.trim()) {
-      Alert.alert('Catatan Diperlukan', 'Sila nyatakan sebab perbezaan kuantiti yang diterima.');
+    if (hasDiscrepancy && missingShortLineNote && !discrepancyNote.trim()) {
+      Alert.alert(
+        'Catatan Diperlukan',
+        'Sila isi catatan pada setiap item yang diterima kurang, atau isi catatan perbezaan keseluruhan.'
+      );
       return;
     }
 
@@ -185,11 +257,20 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
     try {
       const { error } = await supabase.rpc('confirm_receipt', {
         p_request_id: verifyingReq.id,
-        p_lines: verifyLines.map((l) => ({ id: l.id, qty_received: l.qtyReceived })),
-        p_note: hasDiscrepancy ? discrepancyNote.trim() : null,
+        p_lines: verifyLines.map((l) => ({
+          id: l.id,
+          qty_received: l.qtyReceived,
+          note: l.note.trim() || null,
+        })),
+        p_note: discrepancyNote.trim() || null,
       });
 
       if (error) throw error;
+
+      triggerMobileNotificationEmail({
+        event: 'receipt_confirmed',
+        requestId: verifyingReq.id,
+      });
 
       setVerifyingReq(null);
       Alert.alert(
@@ -198,7 +279,7 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
           ? 'Penerimaan direkodkan dengan laporan perbezaan. Pegawai Stor & Admin telah dimaklumkan.'
           : 'Terima kasih! Penerimaan barangan telah disahkan dan Pegawai Stor telah dimaklumkan.'
       );
-      fetchDashboardData();
+      fetchDashboardData('silent');
     } catch (err: any) {
       Alert.alert('Ralat', err.message || 'Gagal mengesahkan penerimaan.');
     } finally {
@@ -239,22 +320,53 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
   const activeAvatar = AVATARS.find((a) => a.id === currentAvatar) || AVATARS[0];
   const userDept = DEPARTMENTS.find((d) => d.id === userProfile?.department_id);
 
-  const renderHotItem = (item: any) => (
-    <TouchableOpacity key={item.id} activeOpacity={0.7} style={styles.hotCard} onPress={() => openQuantityModal(item)}>
-      <View style={styles.hotIconBg}>
-        <Feather name="trending-up" size={18} color="#ef4444" />
+  const missingFields: string[] = [];
+  if (!userProfile?.jawatan || !String(userProfile.jawatan).trim()) missingFields.push('Jawatan');
+  if (!userProfile?.department_id) missingFields.push('Jabatan');
+  if (!userProfile?.signature_data || !String(userProfile.signature_data).trim()) missingFields.push('Tandatangan Digital');
+  const isProfileIncomplete = missingFields.length > 0;
+
+  const handleReorder = async (req: any) => {
+    if (!onReorderRequest) return;
+    setReorderingId(req.id);
+    try {
+      await onReorderRequest(req.request_items || []);
+    } finally {
+      setReorderingId(null);
+    }
+  };
+
+  const renderHotItem = (item: any) => {
+    const outOfStock = (item.current_stock ?? 0) <= 0;
+    return (
+      <View key={item.id} style={[styles.hotCard, outOfStock && styles.hotCardOutOfStock]}>
+        <View style={styles.hotCardTopRow}>
+          <View style={[styles.hotIconBg, outOfStock && styles.hotIconBgOut]}>
+            <Feather name={outOfStock ? 'slash' : 'trending-up'} size={18} color={outOfStock ? '#9ca3af' : '#ef4444'} />
+          </View>
+          {outOfStock && (
+            <View style={styles.outOfStockBadge}>
+              <Text style={styles.outOfStockBadgeText}>Habis Stok</Text>
+            </View>
+          )}
+        </View>
+        <Text style={[styles.hotName, outOfStock && styles.hotNameOut]} numberOfLines={2}>
+          {item.name}
+        </Text>
+        <Text style={[styles.hotStock, outOfStock && styles.hotStockOut]}>
+          {outOfStock ? 'Baki: 0' : `Baki: ${item.current_stock} ${item.unit}`}
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.7}
+          disabled={outOfStock}
+          style={[styles.hotAddBtn, outOfStock && styles.hotAddBtnDisabled]}
+          onPress={() => openQuantityModal(item)}
+        >
+          <Text style={[styles.hotAddText, outOfStock && styles.hotAddTextDisabled]}>Mohon</Text>
+        </TouchableOpacity>
       </View>
-      <Text style={styles.hotName} numberOfLines={2}>
-        {item.name}
-      </Text>
-      <Text style={styles.hotStock}>
-        Baki: {item.current_stock} {item.unit}
-      </Text>
-      <View style={styles.hotAddBtn}>
-        <Text style={styles.hotAddText}>Mohon</Text>
-      </View>
-    </TouchableOpacity>
-  );
+    );
+  };
 
   const renderRequest = ({ item }: { item: any }) => {
     const dateObj = new Date(item.request_date);
@@ -269,7 +381,10 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
           <View style={styles.reqHeader}>
             <View style={styles.reqIdWrap}>
               <Feather name="file-text" size={16} color="#5138a1" style={{ marginRight: 6 }} />
-              <Text style={styles.reqId}>ID: #{item.id}</Text>
+              <Text style={styles.reqId}>
+                ID: #{item.id}
+                {item.bpsi_no ? ` · ${item.bpsi_no}` : ''}
+              </Text>
             </View>
             <View
               style={[
@@ -314,32 +429,59 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
               const itemUnit = reqItem.items?.unit || '';
 
               return (
-                <View key={reqItem.id || index} style={styles.expandedItemRow}>
-                  <Text style={styles.expandedItemName}>• {itemName}</Text>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={styles.expandedItemQty}>
-                      Mohon: {qtyReq} {itemUnit}
-                    </Text>
-                    {(item.status === 'Approved' || item.status === 'Received') && qtyApp !== null && (
-                      <Text style={styles.approvedSubText}>
-                        Lulus: {qtyApp} {itemUnit}
-                        {item.status === 'Received' && qtyRec !== null ? ` · Terima: ${qtyRec} ${itemUnit}` : ''}
+                <View key={reqItem.id || index} style={styles.expandedItemBlock}>
+                  <View style={styles.expandedItemRow}>
+                    <Text style={styles.expandedItemName}>• {itemName}</Text>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.expandedItemQty}>
+                        Mohon: {qtyReq} {itemUnit}
                       </Text>
-                    )}
+                      {(item.status === 'Approved' || item.status === 'Received') && qtyApp !== null && (
+                        <Text style={styles.approvedSubText}>
+                          Lulus: {qtyApp} {itemUnit}
+                          {item.status === 'Received' && qtyRec !== null ? ` · Terima: ${qtyRec} ${itemUnit}` : ''}
+                        </Text>
+                      )}
+                    </View>
                   </View>
+                  {reqItem.note_requester ? (
+                    <Text style={styles.expandedNote}>Catatan Pemohon: {reqItem.note_requester}</Text>
+                  ) : null}
+                  {reqItem.note_officer ? (
+                    <Text style={styles.expandedNote}>Catatan Pelulus: {reqItem.note_officer}</Text>
+                  ) : null}
+                  {reqItem.note_receipt ? (
+                    <Text style={styles.expandedNote}>Catatan Penerimaan: {reqItem.note_receipt}</Text>
+                  ) : null}
                 </View>
               );
             })}
-          </View>
-        )}
 
-        {/* Pending -> Cancel Action */}
-        {item.status === 'Pending' && (
-          <View style={styles.reqFooter}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={() => cancelRequest(item.id)}>
-              <Feather name="x-circle" size={16} color="#ef4444" />
-              <Text style={styles.cancelBtnText}>Batal Permohonan</Text>
-            </TouchableOpacity>
+            {/* Pending -> Cancel Action inside expanded card */}
+            {item.status === 'Pending' && (
+              <View style={styles.expandedActions}>
+                <TouchableOpacity style={styles.cancelBtn} onPress={() => cancelRequest(item.id)}>
+                  <Feather name="x-circle" size={16} color="#ef4444" />
+                  <Text style={styles.cancelBtnText}>Batalkan Permohonan</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Received -> Reorder Shortcut inside expanded card */}
+            {item.status === 'Received' && (
+              <View style={styles.expandedActions}>
+                <TouchableOpacity
+                  style={[styles.reorderBtn, reorderingId === item.id && { opacity: 0.6 }]}
+                  disabled={reorderingId === item.id}
+                  onPress={() => handleReorder(item)}
+                >
+                  <Feather name="repeat" size={16} color="#ffffff" />
+                  <Text style={styles.reorderBtnText}>
+                    {reorderingId === item.id ? 'Menyemak Stok...' : 'Mohon Semula'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         )}
 
@@ -376,7 +518,21 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 120 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              onRefreshProfile?.();
+              fetchDashboardData('refresh');
+            }}
+            colors={['#5138a1']}
+            tintColor="#5138a1"
+          />
+        }
+      >
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Barangan Sering Dipohon</Text>
@@ -386,10 +542,36 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
           </ScrollView>
         </View>
 
+        {/* Incomplete Profile Guardrail between Barangan Sering Dipohon and Status Permohonan */}
+        {isProfileIncomplete && (
+          <View style={styles.guardrailCard}>
+            <View style={styles.guardrailHeader}>
+              <View style={styles.guardrailIconWrap}>
+                <Feather name="alert-triangle" size={20} color="#b45309" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.guardrailTitle}>Lengkapkan Profil Anda</Text>
+                <Text style={styles.guardrailDesc}>
+                  Sila lengkapkan maklumat berikut di Tetapan sebelum membuat permohonan: {missingFields.join(', ')}.
+                </Text>
+              </View>
+            </View>
+            <View style={styles.guardrailActions}>
+              <TouchableOpacity
+                style={styles.guardrailPrimaryBtn}
+                onPress={() => navigateTo?.('Tetapan')}
+              >
+                <Feather name="settings" size={15} color="#ffffff" />
+                <Text style={styles.guardrailPrimaryBtnText}>Lengkapkan Profil</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Status Permohonan</Text>
-            <TouchableOpacity onPress={() => fetchDashboardData()} style={styles.refreshBtn}>
+            <TouchableOpacity onPress={() => fetchDashboardData('refresh')} style={styles.refreshBtn}>
               <Feather name="refresh-cw" size={16} color="#5138a1" />
             </TouchableOpacity>
           </View>
@@ -406,6 +588,18 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
           )}
         </View>
       </ScrollView>
+
+      {/* Sticky Bottom CTA Button */}
+      <View style={styles.stickyCtaBar}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          style={styles.stickyCtaBtn}
+          onPress={() => navigateTo?.('Catalog', null)}
+        >
+          <Feather name="shopping-bag" size={20} color="#ffffff" style={{ marginRight: 10 }} />
+          <Text style={styles.stickyCtaText}>Mohon Barang</Text>
+        </TouchableOpacity>
+      </View>
 
       {/* Avatar Modal */}
       <Modal visible={showAvatarModal} transparent animationType="fade">
@@ -430,7 +624,7 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
         </View>
       </Modal>
 
-      {/* Receipt Verification Modal */}
+      {/* Receipt Verification Modal (KEW.PS-8 Perakuan Penerimaan) */}
       <Modal visible={verifyingReq !== null} transparent animationType="slide">
         <View style={styles.verifyOverlay}>
           <View style={styles.verifySheet}>
@@ -445,7 +639,7 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
             </View>
 
             <Text style={styles.verifyGuide}>
-              Sila semak kuantiti fizikal yang diterima daripada Stor Pusat sebelum mengesahkan:
+              Sila semak kuantiti fizikal yang diterima daripada Stor Pusat dan isi ruangan Catatan (KEW.PS-8) jika perlu:
             </Text>
 
             <ScrollView style={styles.verifyList}>
@@ -453,30 +647,48 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
                 const isShort = line.qtyReceived < line.qtyApproved;
                 return (
                   <View key={line.id} style={[styles.verifyRow, isShort && styles.verifyRowWarn]}>
-                    <View style={{ flex: 1, paddingRight: 10 }}>
-                      <Text style={styles.verifyItemName}>{line.name}</Text>
-                      <Text style={styles.verifyItemMeta}>
-                        Diluluskan: {line.qtyApproved} {line.unit} (Dimohon: {line.qtyRequested})
-                      </Text>
+                    <View style={styles.verifyRowTop}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={styles.verifyItemName}>
+                          {line.code ? `${line.code} · ` : ''}
+                          {line.name}
+                        </Text>
+                        <Text style={styles.verifyItemMeta}>
+                          Diluluskan: {line.qtyApproved} {line.unit} (Dimohon: {line.qtyRequested})
+                        </Text>
+                      </View>
+
+                      <View style={styles.stepperWrap}>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          disabled={isVerifying || line.qtyReceived <= 0}
+                          onPress={() => adjustReceivedQty(line.id, -1)}
+                        >
+                          <Feather name="minus" size={16} color="#5138a1" />
+                        </TouchableOpacity>
+                        <Text style={styles.stepperVal}>{line.qtyReceived}</Text>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          disabled={isVerifying || line.qtyReceived >= line.qtyApproved}
+                          onPress={() => adjustReceivedQty(line.id, 1)}
+                        >
+                          <Feather name="plus" size={16} color="#5138a1" />
+                        </TouchableOpacity>
+                      </View>
                     </View>
 
-                    <View style={styles.stepperWrap}>
-                      <TouchableOpacity
-                        style={styles.stepperBtn}
-                        disabled={isVerifying || line.qtyReceived <= 0}
-                        onPress={() => adjustReceivedQty(line.id, -1)}
-                      >
-                        <Feather name="minus" size={16} color="#5138a1" />
-                      </TouchableOpacity>
-                      <Text style={styles.stepperVal}>{line.qtyReceived}</Text>
-                      <TouchableOpacity
-                        style={styles.stepperBtn}
-                        disabled={isVerifying || line.qtyReceived >= line.qtyApproved}
-                        onPress={() => adjustReceivedQty(line.id, 1)}
-                      >
-                        <Feather name="plus" size={16} color="#5138a1" />
-                      </TouchableOpacity>
-                    </View>
+                    <TextInput
+                      style={[styles.lineNoteInput, isShort && styles.lineNoteInputWarn]}
+                      placeholder={
+                        isShort
+                          ? 'Catatan perbezaan item ini (KEW.PS-8)...'
+                          : 'Catatan penerimaan KEW.PS-8 (pilihan)...'
+                      }
+                      placeholderTextColor="#9ca3af"
+                      value={line.note}
+                      onChangeText={(txt) => updateVerifyLineNote(line.id, txt)}
+                      editable={!isVerifying}
+                    />
                   </View>
                 );
               })}
@@ -485,10 +697,12 @@ export default function HomeScreen({ userProfile, openQuantityModal }: any) {
                 <View style={styles.discrepancyBox}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                     <Feather name="alert-triangle" size={16} color="#b45309" style={{ marginRight: 6 }} />
-                    <Text style={styles.discrepancyTitle}>Perbezaan Penerimaan Dikesan</Text>
+                    <Text style={styles.discrepancyTitle}>Catatan Perbezaan Keseluruhan</Text>
                   </View>
                   <Text style={styles.discrepancyHint}>
-                    Kuantiti diterima kurang daripada jumlah diluluskan. Sila nyatakan sebab untuk makluman Pegawai Stor:
+                    {missingShortLineNote
+                      ? 'Sila nyatakan sebab perbezaan kuantiti yang diterima untuk makluman Pegawai Stor:'
+                      : 'Catatan tambahan keseluruhan (pilihan kerana catatan item telah diisi):'}
                   </Text>
                   <TextInput
                     style={styles.discrepancyInput}
@@ -540,12 +754,36 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 18, fontWeight: '800', color: '#1f2937' },
   refreshBtn: { padding: 8, backgroundColor: '#e0e7ff', borderRadius: 8 },
   hotScroll: { paddingHorizontal: 20, gap: 12 },
-  hotCard: { width: 140, backgroundColor: '#fff', padding: 16, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 3 },
-  hotIconBg: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#fef2f2', justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
+  hotCard: { width: 152, backgroundColor: '#fff', padding: 16, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 3 },
+  hotCardOutOfStock: { opacity: 0.78, backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb' },
+  hotCardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  hotIconBg: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#fef2f2', justifyContent: 'center', alignItems: 'center' },
+  hotIconBgOut: { backgroundColor: '#f3f4f6' },
+  outOfStockBadge: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
+  outOfStockBadgeText: { fontSize: 10, fontWeight: '800', color: '#dc2626' },
   hotName: { fontSize: 14, fontWeight: '700', color: '#1f2937', height: 40 },
+  hotNameOut: { color: '#6b7280' },
   hotStock: { fontSize: 12, color: '#6b7280', marginTop: 8, marginBottom: 12 },
+  hotStockOut: { color: '#dc2626', fontWeight: '700' },
   hotAddBtn: { backgroundColor: '#5138a1', paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
+  hotAddBtnDisabled: { backgroundColor: '#e5e7eb' },
   hotAddText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  hotAddTextDisabled: { color: '#9ca3af' },
+
+  guardrailCard: { backgroundColor: '#fffbeb', borderWidth: 1.5, borderColor: '#fcd34d', borderRadius: 20, marginHorizontal: 20, marginBottom: 24, padding: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6, elevation: 2 },
+  guardrailHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  guardrailIconWrap: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#fef3c7', justifyContent: 'center', alignItems: 'center' },
+  guardrailTitle: { fontSize: 15, fontWeight: '800', color: '#92400e' },
+  guardrailDesc: { fontSize: 13, color: '#78350f', marginTop: 4, lineHeight: 19 },
+  guardrailActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  guardrailPrimaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#d97706', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 12, flex: 1 },
+  guardrailPrimaryBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 13 },
+  guardrailSecondaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#f59e0b', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12 },
+  guardrailSecondaryBtnText: { color: '#92400e', fontWeight: '800', fontSize: 13 },
+
+  stickyCtaBar: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(244, 239, 252, 0.96)', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18, borderTopWidth: 1, borderTopColor: '#e9d5ff' },
+  stickyCtaBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#5138a1', paddingVertical: 15, borderRadius: 16, shadowColor: '#5138a1', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 5 },
+  stickyCtaText: { color: '#ffffff', fontSize: 16, fontWeight: '800' },
 
   reqCard: { backgroundColor: '#fff', borderRadius: 16, marginHorizontal: 20, marginBottom: 16, borderWidth: 1, borderColor: '#e5e7eb', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.03, shadowRadius: 4, elevation: 2, overflow: 'hidden' },
   reqHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', backgroundColor: '#fafafa' },
@@ -560,10 +798,15 @@ const styles = StyleSheet.create({
 
   expandedContainer: { paddingHorizontal: 16, paddingBottom: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#f3f4f6', backgroundColor: '#f9fafb' },
   expandedTitle: { fontSize: 12, fontWeight: '700', color: '#6b7280', marginBottom: 10, textTransform: 'uppercase' },
-  expandedItemRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8, alignItems: 'flex-start' },
+  expandedItemBlock: { marginBottom: 10 },
+  expandedItemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   expandedItemName: { fontSize: 14, color: '#374151', flex: 1, paddingRight: 10 },
   expandedItemQty: { fontSize: 13, fontWeight: '700', color: '#5138a1' },
   approvedSubText: { fontSize: 12, fontWeight: '600', color: '#16a34a', marginTop: 2 },
+  expandedNote: { fontSize: 12, color: '#6b7280', marginTop: 3, paddingLeft: 10, fontStyle: 'italic' },
+  expandedActions: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' },
+  reorderBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#5138a1', paddingVertical: 11, borderRadius: 10 },
+  reorderBtnText: { color: '#ffffff', fontWeight: '800', marginLeft: 8, fontSize: 13 },
 
   reqFooter: { paddingHorizontal: 16, paddingBottom: 16, paddingTop: 4 },
   cancelBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fef2f2', paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: '#fecaca' },
@@ -585,16 +828,19 @@ const styles = StyleSheet.create({
 
   // Verification Sheet Styles
   verifyOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  verifySheet: { backgroundColor: '#ffffff', borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '85%', padding: 24 },
+  verifySheet: { backgroundColor: '#ffffff', borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '88%', padding: 24 },
   verifyHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   verifyTitle: { fontSize: 20, fontWeight: '900', color: '#1f2937' },
   verifySub: { fontSize: 13, fontWeight: '700', color: '#5138a1', marginTop: 2 },
   verifyGuide: { fontSize: 13, color: '#6b7280', marginBottom: 16, lineHeight: 18 },
-  verifyList: { maxHeight: 360 },
-  verifyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#f9fafb', padding: 14, borderRadius: 14, marginBottom: 10, borderWidth: 1, borderColor: '#e5e7eb' },
+  verifyList: { maxHeight: 400 },
+  verifyRow: { backgroundColor: '#f9fafb', padding: 14, borderRadius: 14, marginBottom: 10, borderWidth: 1, borderColor: '#e5e7eb' },
+  verifyRowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   verifyRowWarn: { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
   verifyItemName: { fontSize: 14, fontWeight: '700', color: '#1f2937' },
   verifyItemMeta: { fontSize: 12, color: '#6b7280', marginTop: 3 },
+  lineNoteInput: { marginTop: 10, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 12, color: '#1f2937' },
+  lineNoteInputWarn: { borderColor: '#fbbf24' },
   stepperWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb' },
   stepperBtn: { padding: 8 },
   stepperVal: { fontSize: 15, fontWeight: '800', color: '#1f2937', minWidth: 26, textAlign: 'center' },
