@@ -39,6 +39,9 @@ const AdminArkibBorang = dynamic(() => import('./AdminArkibBorang'), {
 const AdminAnalyticsDashboard = dynamic(() => import('./AdminAnalyticsDashboard'), {
   loading: () => <TabPanelSkeleton />,
 });
+const MetabaseEmbed = dynamic(() => import('./MetabaseEmbed'), {
+  loading: () => <TabPanelSkeleton />,
+});
 
 export type AdminTab =
   | 'OVERVIEW'
@@ -181,6 +184,8 @@ export default function AdminShellClient({
 }: AdminShellClientProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+  const [analyticsView, setAnalyticsView] = useState<'NATIVE' | 'METABASE'>('NATIVE');
+  const [metabaseReady, setMetabaseReady] = useState<boolean>(false);
   const [stats, setStats] = useState<AdminStats>(initialStats);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -281,6 +286,33 @@ export default function AdminShellClient({
       supabase.removeChannel(channel);
     };
   }, [loadSummary]);
+
+  // Check whether Metabase Static Embedding is configured and reachable on this server
+  useEffect(() => {
+    let active = true;
+    fetch('/api/metabase/embed', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { configured: false, online: false }))
+      .then((d: { configured?: boolean; online?: boolean }) => {
+        if (!active) return;
+        if (d?.configured && d?.online) {
+          setMetabaseReady(true);
+          setAnalyticsView('METABASE');
+        } else {
+          setMetabaseReady(false);
+          setAnalyticsView('NATIVE');
+        }
+      })
+      .catch(() => {
+        // Stay cleanly on Analitik Asas
+        if (active) {
+          setMetabaseReady(false);
+          setAnalyticsView('NATIVE');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleLogout = async () => {
     const supabase = createClient();
@@ -639,6 +671,32 @@ export default function AdminShellClient({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {metabaseReady && (
+                          <div className="inline-flex rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] p-0.5 text-xs font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setAnalyticsView('NATIVE')}
+                              className={`rounded-lg px-3 py-1.5 transition ${
+                                analyticsView === 'NATIVE'
+                                  ? 'bg-[#5138a1] text-white shadow-xs'
+                                  : 'text-[#5138a1] hover:bg-[#ede9fe]'
+                              }`}
+                            >
+                              Analitik Asas
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAnalyticsView('METABASE')}
+                              className={`rounded-lg px-3 py-1.5 transition ${
+                                analyticsView === 'METABASE'
+                                  ? 'bg-[#5138a1] text-white shadow-xs'
+                                  : 'text-[#5138a1] hover:bg-[#ede9fe]'
+                              }`}
+                            >
+                              Metabase BI
+                            </button>
+                          </div>
+                        )}
                         {dataStudioUrl && (
                           <a
                             href={dataStudioUrl}
@@ -662,7 +720,16 @@ export default function AdminShellClient({
                       </div>
                     </div>
 
-                    <AdminAnalyticsDashboard />
+                    {analyticsView === 'METABASE' && metabaseReady ? (
+                      <MetabaseEmbed
+                        onFallbackToNative={() => {
+                          setMetabaseReady(false);
+                          setAnalyticsView('NATIVE');
+                        }}
+                      />
+                    ) : (
+                      <AdminAnalyticsDashboard />
+                    )}
                   </section>
                 );
               })()}

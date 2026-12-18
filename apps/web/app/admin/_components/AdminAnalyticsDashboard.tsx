@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -30,6 +30,8 @@ type MonthlyFlowRow = {
   terimaan_rm: number;
   keluaran_qty: number;
   keluaran_rm: number;
+  pelupusan_qty?: number;
+  pelupusan_rm?: number;
 };
 
 type DeptConsumptionRow = {
@@ -42,6 +44,7 @@ type DeptConsumptionRow = {
   bil_transaksi: number;
   jumlah_kuantiti: number;
   jumlah_rm: number;
+  is_disposal?: boolean;
 };
 
 type StockHealthRow = {
@@ -73,12 +76,21 @@ type TopItemRow = {
   jumlah_keluaran_rm: number;
 };
 
+type DisposalSummaryRow = {
+  tahun: number;
+  total_rm: number;
+  total_qty: number;
+  tx_count: number;
+};
+
 type AnalyticsBundle = {
   generated_at: string;
+  include_disposal?: boolean;
   monthly_flow: MonthlyFlowRow[];
   dept_consumption: DeptConsumptionRow[];
   stock_health: StockHealthRow[];
   top_items: TopItemRow[];
+  disposal_summary?: DisposalSummaryRow[];
 };
 
 const BULAN_LABELS = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogs', 'Sep', 'Okt', 'Nov', 'Dis'];
@@ -138,6 +150,8 @@ export default function AdminAnalyticsDashboard() {
   const [sukuFilter, setSukuFilter] = useState<string>('Semua');
   const [almariFilter, setAlmariFilter] = useState<string>('Semua');
   const [jabatanFilter, setJabatanFilter] = useState<string>('Semua');
+  const [includeDisposal, setIncludeDisposal] = useState<boolean>(false);
+  const hasLoadedRef = useRef(false);
 
   // Per-chart mode toggles
   const [flowMetric, setFlowMetric] = useState<'RM' | 'UNIT'>('RM');
@@ -156,10 +170,13 @@ export default function AdminAnalyticsDashboard() {
 
     try {
       const supabase = createClient();
-      const { data, error } = await supabase.rpc('get_admin_analytics_bundle');
+      const { data, error } = await supabase.rpc('get_admin_analytics_bundle', {
+        p_include_disposal: includeDisposal,
+      });
       if (error) throw error;
       const parsed = data as AnalyticsBundle;
       setBundle(parsed);
+      hasLoadedRef.current = true;
 
       // Default to 2026 if available, else latest year
       const years = Array.from(
@@ -181,10 +198,10 @@ export default function AdminAnalyticsDashboard() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [includeDisposal]);
 
   useEffect(() => {
-    loadAnalytics(false);
+    loadAnalytics(hasLoadedRef.current);
   }, [loadAnalytics]);
 
   // Reset pagination when filters/search change
@@ -224,14 +241,22 @@ export default function AdminAnalyticsDashboard() {
     tahunFilter !== defaultYear ||
     sukuFilter !== 'Semua' ||
     almariFilter !== 'Semua' ||
-    jabatanFilter !== 'Semua';
+    jabatanFilter !== 'Semua' ||
+    includeDisposal;
 
   const resetFilters = () => {
     setTahunFilter(defaultYear);
     setSukuFilter('Semua');
     setAlmariFilter('Semua');
     setJabatanFilter('Semua');
+    setIncludeDisposal(false);
   };
+
+  const selectedYearDisposal = useMemo(() => {
+    if (!bundle?.disposal_summary?.length) return null;
+    const yr = Number(tahunFilter);
+    return bundle.disposal_summary.find((d) => Number(d.tahun) === yr) ?? null;
+  }, [bundle, tahunFilter]);
 
   // 1. Aliran Terimaan vs Pengeluaran (by bulan 1..12)
   const monthlyChartData = useMemo(() => {
@@ -539,6 +564,25 @@ export default function AdminAnalyticsDashboard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeDisposal}
+              disabled={refreshing}
+              onClick={() => setIncludeDisposal((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-60 ${
+                includeDisposal
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 shadow-xs'
+                  : 'border-[#e5e7eb] bg-white text-slate-600 hover:bg-[#f5f3ff] hover:text-[#5138a1]'
+              }`}
+            >
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  includeDisposal ? 'bg-amber-500' : 'bg-slate-300'
+                }`}
+              />
+              Sertakan Jualan Sisa
+            </button>
             {hasActiveFilters && (
               <button
                 type="button"
@@ -563,6 +607,23 @@ export default function AdminAnalyticsDashboard() {
           {' · '}Nilai Stok Aktif FIFO:{' '}
           <span className="font-bold text-[#5138a1]">{fmtRM(activeTotalValue)}</span>
         </p>
+        {selectedYearDisposal && Number(selectedYearDisposal.total_rm) > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
+            <span>
+              <strong className="font-bold text-slate-800">
+                Pelupusan / Jualan Sisa ({selectedYearDisposal.tahun}):
+              </strong>{' '}
+              <span className="font-semibold text-slate-900">
+                {fmtRM(selectedYearDisposal.total_rm)}
+              </span>{' '}
+              ({fmtInt(selectedYearDisposal.total_qty)} unit · {fmtInt(selectedYearDisposal.tx_count)} rekod)
+              {' — '}
+              {includeDisposal
+                ? 'sedang disertakan dalam carta aliran & jabatan.'
+                : 'diasingkan daripada penggunaan rutin jabatan di bawah Tatacara Pengurusan Stor.'}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Row 1: Chart 1 (Monthly Flow) & Chart 2 (Dept Consumption) */}

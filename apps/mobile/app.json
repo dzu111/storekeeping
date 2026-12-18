@@ -11,6 +11,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "my.gov.mdr.storekeeping",
       "adaptiveIcon": {
         "backgroundColor": "#5138a1",
         "foregroundImage": "./assets/icon.png"
@@ -23,6 +24,12 @@
     "plugins": [
       "expo-status-bar",
       "expo-sharing"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a6e774b9-0a8d-4248-af0d-6b702c10ffde"
+      }
+    },
+    "owner": "dzu111"
   }
 }
