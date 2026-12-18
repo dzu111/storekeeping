@@ -56,22 +56,70 @@ export async function GET() {
       );
     }
 
+    // Validate METABASE_SITE_URL is a well-formed http(s) URL
+    let parsedSiteUrl: URL;
+    try {
+      parsedSiteUrl = new URL(siteUrl);
+      if (parsedSiteUrl.protocol !== 'http:' && parsedSiteUrl.protocol !== 'https:') {
+        throw new Error('unsupported_protocol');
+      }
+    } catch {
+      return NextResponse.json(
+        { configured: true, online: false, reason: 'invalid_url' },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     // Lightweight reachability probe before issuing signed embed URL
     let isOnline = false;
+    let offlineReason = 'network_error';
+    let statusCode: number | undefined;
     try {
-      const healthRes = await fetch(`${siteUrl}/api/health`, {
+      const healthRes = await fetch(`${parsedSiteUrl.origin}${parsedSiteUrl.pathname.replace(/\/+$/, '')}/api/health`, {
         method: 'GET',
         cache: 'no-store',
-        signal: AbortSignal.timeout(2500),
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(6000),
       });
-      isOnline = healthRes.ok;
-    } catch {
-      isOnline = false;
+      statusCode = healthRes.status;
+
+      if (!healthRes.ok) {
+        offlineReason = `http_${healthRes.status}`;
+      } else {
+        const contentType = (healthRes.headers.get('content-type') ?? '').toLowerCase();
+        if (contentType.includes('application/json')) {
+          try {
+            const body = (await healthRes.json()) as { status?: string };
+            if (body?.status === 'ok') {
+              isOnline = true;
+            } else {
+              offlineReason = 'unhealthy_status';
+            }
+          } catch {
+            // Tolerate HTTP 200 OK even if JSON body cannot be parsed
+            isOnline = true;
+          }
+        } else {
+          isOnline = true;
+        }
+      }
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'TimeoutError' || errName === 'AbortError') {
+        offlineReason = 'timeout';
+      } else {
+        offlineReason = 'network_error';
+      }
     }
 
     if (!isOnline) {
       return NextResponse.json(
-        { configured: true, online: false },
+        {
+          configured: true,
+          online: false,
+          reason: offlineReason,
+          ...(typeof statusCode === 'number' ? { statusCode } : {}),
+        },
         { status: 200, headers: { 'Cache-Control': 'no-store' } }
       );
     }

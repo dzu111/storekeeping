@@ -185,7 +185,8 @@ export default function AdminShellClient({
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [analyticsView, setAnalyticsView] = useState<'NATIVE' | 'METABASE'>('NATIVE');
-  const [metabaseReady, setMetabaseReady] = useState<boolean>(false);
+  const [metabaseConfigured, setMetabaseConfigured] = useState<boolean>(false);
+  const [metabaseOnline, setMetabaseOnline] = useState<boolean>(false);
   const [stats, setStats] = useState<AdminStats>(initialStats);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -288,24 +289,23 @@ export default function AdminShellClient({
   }, [loadSummary]);
 
   // Check whether Metabase Static Embedding is configured and reachable on this server
+  // Runs asynchronously so Recharts (Analitik Asas) renders immediately without waiting
   useEffect(() => {
     let active = true;
     fetch('/api/metabase/embed', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { configured: false, online: false }))
       .then((d: { configured?: boolean; online?: boolean }) => {
         if (!active) return;
-        if (d?.configured && d?.online) {
-          setMetabaseReady(true);
-          setAnalyticsView('METABASE');
-        } else {
-          setMetabaseReady(false);
-          setAnalyticsView('NATIVE');
-        }
+        const isConfigured = Boolean(d?.configured);
+        const isOnline = isConfigured && Boolean(d?.online);
+        setMetabaseConfigured(isConfigured);
+        setMetabaseOnline(isOnline);
+        setAnalyticsView(isOnline ? 'METABASE' : 'NATIVE');
       })
       .catch(() => {
         // Stay cleanly on Analitik Asas
         if (active) {
-          setMetabaseReady(false);
+          setMetabaseOnline(false);
           setAnalyticsView('NATIVE');
         }
       });
@@ -671,7 +671,7 @@ export default function AdminShellClient({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {metabaseReady && (
+                        {metabaseConfigured && (
                           <div className="inline-flex rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] p-0.5 text-xs font-bold">
                             <button
                               type="button"
@@ -686,14 +686,29 @@ export default function AdminShellClient({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setAnalyticsView('METABASE')}
-                              className={`rounded-lg px-3 py-1.5 transition ${
-                                analyticsView === 'METABASE'
+                              disabled={!metabaseOnline}
+                              onClick={() => {
+                                if (metabaseOnline) setAnalyticsView('METABASE');
+                              }}
+                              title={
+                                metabaseOnline
+                                  ? 'Papan pemuka interaktif Metabase BI'
+                                  : 'Metabase tempatan tidak aktif — menggunakan Recharts'
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                                analyticsView === 'METABASE' && metabaseOnline
                                   ? 'bg-[#5138a1] text-white shadow-xs'
-                                  : 'text-[#5138a1] hover:bg-[#ede9fe]'
+                                  : metabaseOnline
+                                    ? 'text-[#5138a1] hover:bg-[#ede9fe]'
+                                    : 'cursor-not-allowed text-slate-400'
                               }`}
                             >
-                              Metabase BI
+                              <span>Metabase BI</span>
+                              {!metabaseOnline && (
+                                <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  Offline
+                                </span>
+                              )}
                             </button>
                           </div>
                         )}
@@ -720,10 +735,10 @@ export default function AdminShellClient({
                       </div>
                     </div>
 
-                    {analyticsView === 'METABASE' && metabaseReady ? (
+                    {analyticsView === 'METABASE' && metabaseOnline ? (
                       <MetabaseEmbed
                         onFallbackToNative={() => {
-                          setMetabaseReady(false);
+                          setMetabaseOnline(false);
                           setAnalyticsView('NATIVE');
                         }}
                       />
