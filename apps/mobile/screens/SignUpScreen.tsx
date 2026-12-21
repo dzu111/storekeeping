@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, View, TextInput, TouchableOpacity, Text, Image, KeyboardAvoidingView, Platform, ScrollView, Alert, Modal, type ImageStyle, type StyleProp } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View, TextInput, TouchableOpacity, Text, Image, KeyboardAvoidingView, Platform, ScrollView, Alert, Modal, ActivityIndicator } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
+import {
+  DUPLICATE_EMAIL_MESSAGE,
+  MIN_PASSWORD_LENGTH,
+  mapSupabaseAuthError,
+  validateSignUpFields,
+  type SignUpFieldErrors,
+} from '../lib/authValidation';
 
 // Fallback department list synced with public.departments (id 1..16)
 export const DEPARTMENTS = [
@@ -37,8 +44,16 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
   const [showDeptModal, setShowDeptModal] = useState(false);
   const [departments, setDepartments] = useState(DEPARTMENTS);
 
-  // New visual error state
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<SignUpFieldErrors>({});
+
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const nameRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const jawatanRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const confirmRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     supabase
@@ -59,64 +74,82 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
   }, []);
 
   async function handleSignUp() {
-    setErrorMsg(''); // Clear old errors
+    setErrorMsg('');
+    setSuccessMsg('');
 
-    if (!name.trim() || !jawatan.trim() || !deptId || !email.trim() || !password || !confirmPassword) {
-      return setErrorMsg('Sila isi semua maklumat.');
-    }
-    if (password.length < 6) {
-      return setErrorMsg('Kata laluan mesti sekurang-kurangnya 6 aksara.');
-    }
-    if (password !== confirmPassword) {
-      return setErrorMsg('Kata laluan tidak sepadan.');
+    const check = validateSignUpFields({
+      full_name: name,
+      jawatan,
+      department_id: deptId,
+      email,
+      password,
+      confirm_password: confirmPassword,
+    });
+    setFieldErrors(check.errors);
+
+    if (check.firstInvalidField) {
+      setErrorMsg(check.summary || 'Sila lengkapkan semua ruangan wajib.');
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      if (check.firstInvalidField === 'full_name') nameRef.current?.focus();
+      else if (check.firstInvalidField === 'jawatan') jawatanRef.current?.focus();
+      else if (check.firstInvalidField === 'email') emailRef.current?.focus();
+      else if (check.firstInvalidField === 'password') passwordRef.current?.focus();
+      else if (check.firstInvalidField === 'confirm_password') confirmRef.current?.focus();
+      return;
     }
 
     setLoading(true);
-
-    // Create Auth Account with metadata so Postgres trigger handle_new_auth_user
-    // automatically inserts the public.users profile without duplicate-key conflict.
-    const { data: authData, error: authError } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        data: {
-          full_name: name.trim(),
-          jawatan: jawatan.trim(),
-          department_id: String(deptId),
-        },
-      },
-    });
-
-    if (authError) {
-      setLoading(false);
-      return setErrorMsg(authError.message);
-    }
-
-    if (authData.user) {
-      if (authData.session) {
-        // Session is already active; App.tsx onAuthStateChange will route straight to MainLayout (Home)
-        setLoading(false);
-        return;
-      }
-
-      // If no session was returned automatically, try signing in directly so the user lands on Home
-      const { data: signInData } = await supabase.auth.signInWithPassword({
+    try {
+      const { data: authData, error: authError } = await supabase.auth.signUp({
         email: email.trim(),
         password,
+        options: {
+          data: {
+            full_name: name.trim(),
+            jawatan: jawatan.trim(),
+            department_id: String(deptId),
+          },
+        },
       });
 
-      if (signInData?.session) {
-        setLoading(false);
+      if (authError) {
+        setErrorMsg(mapSupabaseAuthError(authError, 'signup'));
         return;
       }
 
-      Alert.alert(
-        'Pendaftaran Berjaya',
-        'Akaun anda telah didaftarkan. Sila log masuk untuk ke Halaman Utama.',
-        [{ text: 'OK', onPress: onBack }]
-      );
+      if (authData.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+        setErrorMsg(DUPLICATE_EMAIL_MESSAGE);
+        setFieldErrors((prev) => ({ ...prev, email: DUPLICATE_EMAIL_MESSAGE }));
+        emailRef.current?.focus();
+        return;
+      }
+
+      if (authData.user) {
+        if (authData.session) {
+          return;
+        }
+
+        const { data: signInData } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+
+        if (signInData?.session) {
+          return;
+        }
+
+        const okMsg =
+          'Akaun anda telah didaftarkan. Sila semak peti masuk e-mel anda (termasuk folder spam) untuk pengesahan jika diminta, kemudian log masuk.';
+        setSuccessMsg(okMsg);
+        Alert.alert('Pendaftaran Berjaya', okMsg, [{ text: 'Log Masuk', onPress: onBack }]);
+      } else {
+        setErrorMsg('Pendaftaran gagal diproses. Sila cuba sebentar lagi.');
+      }
+    } catch (err) {
+      setErrorMsg(mapSupabaseAuthError(err, 'signup'));
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   const selectedDept = departments.find(d => d.id === deptId);
@@ -139,50 +172,158 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
               <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
           )}
-          
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
-            
-            <View style={styles.inputContainer}>
-              <Feather name="user" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="Nama Penuh" placeholderTextColor="#9ca3af" value={name} onChangeText={setName} />
+
+          {successMsg !== '' && (
+            <View style={styles.successBox}>
+              <Feather name="check-circle" size={18} color="#16a34a" />
+              <Text style={styles.successText}>{successMsg}</Text>
+            </View>
+          )}
+
+          <ScrollView
+            ref={scrollRef}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: 20 }}
+          >
+            <View style={styles.fieldGroup}>
+              <View style={[styles.inputContainer, fieldErrors.full_name && styles.inputError]}>
+                <Feather name="user" size={20} color={fieldErrors.full_name ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+                <TextInput
+                  ref={nameRef}
+                  style={styles.input}
+                  placeholder="Nama Penuh *"
+                  placeholderTextColor="#9ca3af"
+                  value={name}
+                  onChangeText={(t) => {
+                    setName(t);
+                    if (fieldErrors.full_name) setFieldErrors((p) => ({ ...p, full_name: undefined }));
+                  }}
+                />
+              </View>
+              {fieldErrors.full_name ? <Text style={styles.fieldErrorText}>{fieldErrors.full_name}</Text> : null}
             </View>
 
-            <View style={styles.inputContainer}>
-              <Feather name="briefcase" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="Jawatan (Cth: Pegawai Tadbir N9)" placeholderTextColor="#9ca3af" value={jawatan} onChangeText={setJawatan} />
+            <View style={styles.fieldGroup}>
+              <View style={[styles.inputContainer, fieldErrors.jawatan && styles.inputError]}>
+                <Feather name="briefcase" size={20} color={fieldErrors.jawatan ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+                <TextInput
+                  ref={jawatanRef}
+                  style={styles.input}
+                  placeholder="Jawatan (Cth: Pegawai Tadbir N9) *"
+                  placeholderTextColor="#9ca3af"
+                  value={jawatan}
+                  onChangeText={(t) => {
+                    setJawatan(t);
+                    if (fieldErrors.jawatan) setFieldErrors((p) => ({ ...p, jawatan: undefined }));
+                  }}
+                />
+              </View>
+              {fieldErrors.jawatan ? <Text style={styles.fieldErrorText}>{fieldErrors.jawatan}</Text> : null}
             </View>
 
-            <TouchableOpacity style={styles.inputContainer} onPress={() => setShowDeptModal(true)}>
-              <Feather name="layers" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <Text style={[styles.input, { color: selectedDept ? '#1f2937' : '#9ca3af' }]} numberOfLines={1}>
-                {selectedDept ? `${selectedDept.short} - ${selectedDept.name}` : 'Pilih Jabatan'}
-              </Text>
-              <Feather name="chevron-down" size={20} color="#9ca3af" />
-            </TouchableOpacity>
-
-            <View style={styles.inputContainer}>
-              <Feather name="mail" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="E-mel" placeholderTextColor="#9ca3af" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-            </View>
-
-            <View style={styles.inputContainer}>
-              <Feather name="lock" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="Kata Laluan" placeholderTextColor="#9ca3af" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Feather name={showPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
+            <View style={styles.fieldGroup}>
+              <TouchableOpacity
+                style={[styles.inputContainer, fieldErrors.department_id && styles.inputError]}
+                onPress={() => setShowDeptModal(true)}
+              >
+                <Feather name="layers" size={20} color={fieldErrors.department_id ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+                <Text style={[styles.input, { color: selectedDept ? '#1f2937' : '#9ca3af' }]} numberOfLines={1}>
+                  {selectedDept ? `${selectedDept.short} - ${selectedDept.name}` : 'Pilih Jabatan *'}
+                </Text>
+                <Feather name="chevron-down" size={20} color="#9ca3af" />
               </TouchableOpacity>
+              {fieldErrors.department_id ? <Text style={styles.fieldErrorText}>{fieldErrors.department_id}</Text> : null}
             </View>
 
-            <View style={styles.inputContainer}>
-              <Feather name="check-circle" size={20} color="#9ca3af" style={styles.inputIcon} />
-              <TextInput style={styles.input} placeholder="Sahkan Kata Laluan" placeholderTextColor="#9ca3af" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showConfirmPassword} autoCapitalize="none" />
-              <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Feather name={showConfirmPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
-              </TouchableOpacity>
+            <View style={styles.fieldGroup}>
+              <View style={[styles.inputContainer, fieldErrors.email && styles.inputError]}>
+                <Feather name="mail" size={20} color={fieldErrors.email ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+                <TextInput
+                  ref={emailRef}
+                  style={styles.input}
+                  placeholder="E-mel Rasmi *"
+                  placeholderTextColor="#9ca3af"
+                  value={email}
+                  onChangeText={(t) => {
+                    setEmail(t);
+                    if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                />
+              </View>
+              {fieldErrors.email ? <Text style={styles.fieldErrorText}>{fieldErrors.email}</Text> : null}
             </View>
 
-            <TouchableOpacity style={styles.loginButton} onPress={handleSignUp} disabled={loading}>
-              <Text style={styles.loginButtonText}>{loading ? 'Mendaftar...' : 'Daftar Sekarang'}</Text>
+            <View style={styles.fieldGroup}>
+              <View style={[styles.inputContainer, fieldErrors.password && styles.inputError]}>
+                <Feather name="lock" size={20} color={fieldErrors.password ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+                <TextInput
+                  ref={passwordRef}
+                  style={styles.input}
+                  placeholder={`Kata Laluan (min. ${MIN_PASSWORD_LENGTH} aksara) *`}
+                  placeholderTextColor="#9ca3af"
+                  value={password}
+                  onChangeText={(t) => {
+                    setPassword(t);
+                    if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
+                  }}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Feather name={showPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
+                </TouchableOpacity>
+              </View>
+              {fieldErrors.password ? (
+                <Text style={styles.fieldErrorText}>{fieldErrors.password}</Text>
+              ) : (
+                <Text style={styles.hintText}>
+                  Min. {MIN_PASSWORD_LENGTH} aksara (digalakkan gabungan huruf &amp; nombor).
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <View style={[styles.inputContainer, fieldErrors.confirm_password && styles.inputError]}>
+                <Feather name="check-circle" size={20} color={fieldErrors.confirm_password ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+                <TextInput
+                  ref={confirmRef}
+                  style={styles.input}
+                  placeholder="Sahkan Kata Laluan *"
+                  placeholderTextColor="#9ca3af"
+                  value={confirmPassword}
+                  onChangeText={(t) => {
+                    setConfirmPassword(t);
+                    if (fieldErrors.confirm_password) setFieldErrors((p) => ({ ...p, confirm_password: undefined }));
+                  }}
+                  secureTextEntry={!showConfirmPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Feather name={showConfirmPassword ? "eye" : "eye-off"} size={20} color="#9ca3af" />
+                </TouchableOpacity>
+              </View>
+              {fieldErrors.confirm_password ? <Text style={styles.fieldErrorText}>{fieldErrors.confirm_password}</Text> : null}
+            </View>
+
+            <TouchableOpacity
+              style={[styles.loginButton, loading && styles.loginButtonDisabled]}
+              onPress={handleSignUp}
+              disabled={loading}
+            >
+              {loading ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <ActivityIndicator size="small" color="#ffffff" style={{ marginRight: 8 }} />
+                  <Text style={styles.loginButtonText}>Mendaftar...</Text>
+                </View>
+              ) : (
+                <Text style={styles.loginButtonText}>Daftar Sekarang</Text>
+              )}
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -197,7 +338,7 @@ export default function SignUpScreen({ onBack }: { onBack: () => void }) {
             </View>
             <ScrollView style={styles.deptScroll}>
               {departments.map(dept => (
-                <TouchableOpacity key={dept.id} style={styles.deptItem} onPress={() => { setDeptId(dept.id); setShowDeptModal(false); }}>
+                <TouchableOpacity key={dept.id} style={styles.deptItem} onPress={() => { setDeptId(dept.id); setFieldErrors((p) => ({ ...p, department_id: undefined })); setShowDeptModal(false); }}>
                   <Text style={styles.deptShort}>{dept.short}</Text>
                   <Text style={styles.deptName}>{dept.name}</Text>
                 </TouchableOpacity>
@@ -218,15 +359,22 @@ const styles = StyleSheet.create({
   backBtn: { marginBottom: 16 },
   title: { fontSize: 24, fontWeight: '900', color: '#1f2937', marginBottom: 16 },
   
-  // New Error Styles
-  errorBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#fecaca', marginBottom: 16 },
-  errorText: { color: '#ef4444', fontWeight: '700', marginLeft: 8, fontSize: 14, flex: 1 },
+  // New Error & Success Styles
+  errorBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#fecaca', marginBottom: 14 },
+  errorText: { color: '#ef4444', fontWeight: '700', marginLeft: 8, fontSize: 13, flex: 1 },
+  successBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f0fdf4', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#bbf7d0', marginBottom: 14 },
+  successText: { color: '#166534', fontWeight: '700', marginLeft: 8, fontSize: 13, flex: 1 },
 
-  inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, paddingHorizontal: 16, height: 56, marginBottom: 12 },
+  fieldGroup: { marginBottom: 12 },
+  inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, paddingHorizontal: 16, height: 56 },
+  inputError: { borderColor: '#ef4444', backgroundColor: '#fef2f2' },
+  fieldErrorText: { color: '#dc2626', fontSize: 12, fontWeight: '600', marginTop: 5, marginLeft: 4 },
+  hintText: { color: '#6b7280', fontSize: 11, marginTop: 4, marginLeft: 4 },
   inputIcon: { marginRight: 12 },
   input: { flex: 1, fontSize: 15, color: '#1f2937'},
   eyeIcon: { padding: 8 },
-  loginButton: { backgroundColor: '#5138a1', height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginTop: 16, shadowColor: '#5138a1', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
+  loginButton: { backgroundColor: '#5138a1', height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginTop: 12, shadowColor: '#5138a1', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
+  loginButtonDisabled: { opacity: 0.7 },
   loginButtonText: { color: '#ffffff', fontSize: 16, fontWeight: '700' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalContent: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '80%', padding: 24 },

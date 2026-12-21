@@ -109,8 +109,13 @@ export function buildKewps8Html(d: Kewps8Data): string {
   const approved = d.status === 'Approved' || d.status === 'Received';
   const received = d.status === 'Received';
 
+  const safeRef = (d.bpsi_no ?? '').trim().replace(/[^A-Za-z0-9_-]+/g, '-') || 'DRAF';
+  const refDateObj = myt(d.received_at || d.approved_at || d.request_date) ?? new Date(Date.now() + 8 * 3600 * 1000);
+  const isoDate = `${refDateObj.getUTCFullYear()}-${p2(refDateObj.getUTCMonth() + 1)}-${p2(refDateObj.getUTCDate())}`;
+  const docTitle = `KEW-PS-8_${safeRef}_${isoDate}`;
+
   return `<!DOCTYPE html>
-<html lang="ms"><head><meta charset="utf-8" />
+<html lang="ms"><head><meta charset="utf-8" /><title>${esc(docTitle)}</title>
 <style>
   @page { size: A4 landscape; margin: 12mm 12mm 10mm 12mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

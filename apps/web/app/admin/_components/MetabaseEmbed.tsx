@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 type EmbedResponse = {
   configured: boolean;
@@ -10,69 +10,105 @@ type EmbedResponse = {
 };
 
 type MetabaseEmbedProps = {
+  initialEmbedUrl?: string | null;
+  initialExpiresAt?: number | null;
   onFallbackToNative?: () => void;
 };
 
-export default function MetabaseEmbed({ onFallbackToNative }: MetabaseEmbedProps) {
-  const [embedUrl, setEmbedUrl] = useState<string | null>(null);
+// Refresh token ~5 minutes before JWT exp (minimum 60s)
+const REFRESH_LEAD_MS = 5 * 60 * 1000;
+
+function MetabaseEmbedInner({
+  initialEmbedUrl = null,
+  initialExpiresAt = null,
+  onFallbackToNative,
+}: MetabaseEmbedProps) {
+  const [embedUrl, setEmbedUrl] = useState<string | null>(initialEmbedUrl);
   const [configured, setConfigured] = useState<boolean>(true);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(!initialEmbedUrl);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [iframeKey, setIframeKey] = useState<number>(0);
+
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasInitializedRef = useRef<boolean>(false);
+  const onFallbackRef = useRef(onFallbackToNative);
+  onFallbackRef.current = onFallbackToNative;
 
-  const fetchToken = useCallback(async (isManual = false) => {
-    if (isManual) setLoading(true);
-    setErrorMsg(null);
+  const scheduleRefresh = useCallback((expiresAt: number | null | undefined, triggerRefresh: () => void) => {
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    if (!expiresAt) return;
+    const msUntilRefresh = Math.max(60_000, expiresAt - Date.now() - REFRESH_LEAD_MS);
+    refreshTimerRef.current = setTimeout(() => {
+      triggerRefresh();
+    }, msUntilRefresh);
+  }, []);
 
-    try {
-      const res = await fetch('/api/metabase/embed', { cache: 'no-store' });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as EmbedResponse;
+  const fetchToken = useCallback(
+    async (isManual = false) => {
+      if (isManual) setLoading(true);
+      setErrorMsg(null);
 
-      if (!data.configured || data.online === false || !data.embedUrl) {
-        if (onFallbackToNative) {
-          onFallbackToNative();
+      try {
+        const res = await fetch('/api/metabase/embed', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as EmbedResponse;
+
+        if (!data.configured || data.online === false || !data.embedUrl) {
+          if (onFallbackRef.current) {
+            onFallbackRef.current();
+            return;
+          }
+          setConfigured(data.configured);
+          setEmbedUrl(null);
+          if (data.configured && data.online === false) {
+            setErrorMsg('Pelayan Metabase BI sedang luar talian.');
+          }
           return;
         }
-        setConfigured(data.configured);
-        setEmbedUrl(null);
-        if (data.configured && data.online === false) {
-          setErrorMsg('Pelayan Metabase BI sedang luar talian.');
+
+        setConfigured(true);
+        setEmbedUrl(data.embedUrl);
+        if (isManual) {
+          setIframeKey((k) => k + 1);
         }
-        return;
-      }
 
-      setConfigured(true);
-      setEmbedUrl(data.embedUrl);
-      setIframeKey((k) => k + 1);
-
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-      if (data.expiresAt) {
-        const msUntilRefresh = Math.max(30_000, data.expiresAt - Date.now() - 60_000);
-        refreshTimerRef.current = setTimeout(() => {
+        scheduleRefresh(data.expiresAt, () => {
           void fetchToken(false);
-        }, msUntilRefresh);
+        });
+      } catch {
+        if (onFallbackRef.current) {
+          onFallbackRef.current();
+          return;
+        }
+        setErrorMsg('Gagal menyambung ke pelayan Metabase BI. Pastikan servis Metabase sedang aktif.');
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      if (onFallbackToNative) {
-        onFallbackToNative();
-        return;
-      }
-      setErrorMsg('Gagal menyambung ke pelayan Metabase BI. Pastikan servis Metabase sedang aktif.');
-    } finally {
-      setLoading(false);
-    }
-  }, [onFallbackToNative]);
+    },
+    [scheduleRefresh]
+  );
 
+  // Guard initial load with useRef so parent re-renders NEVER refetch or reload the iframe
   useEffect(() => {
-    void fetchToken(true);
+    if (hasInitializedRef.current) return;
+    hasInitializedRef.current = true;
+
+    if (initialEmbedUrl) {
+      setEmbedUrl(initialEmbedUrl);
+      setLoading(false);
+      scheduleRefresh(initialExpiresAt, () => {
+        void fetchToken(false);
+      });
+    } else {
+      void fetchToken(false);
+    }
+
     return () => {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     };
-  }, [fetchToken]);
+  }, [fetchToken, initialEmbedUrl, initialExpiresAt, scheduleRefresh]);
 
   if (loading && !embedUrl) {
     return (
@@ -136,7 +172,7 @@ export default function MetabaseEmbed({ onFallbackToNative }: MetabaseEmbedProps
           key={iframeKey}
           title="Metabase BI — Analitik Stor MDR"
           src={embedUrl}
-          onError={() => onFallbackToNative?.()}
+          onError={() => onFallbackRef.current?.()}
           className="min-h-[820px] w-full rounded-xl border border-slate-200 bg-white"
           allowTransparency
         />
@@ -144,3 +180,6 @@ export default function MetabaseEmbed({ onFallbackToNative }: MetabaseEmbedProps
     </div>
   );
 }
+
+const MetabaseEmbed = React.memo(MetabaseEmbedInner);
+export default MetabaseEmbed;

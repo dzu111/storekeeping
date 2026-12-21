@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * Idempotent Metabase Dashboard Setup Script — Sistem Stor Majlis Daerah Raub
+ * High-Level Management Trends & TPS (Tatacara Pengurusan Stor) Analytics
  * Uses built-in Node fetch (zero extra npm dependencies, zero hardcoded secrets).
  *
  * Usage:
- *   node scripts/setup-metabase.mjs
- *   node scripts/setup-metabase.mjs --env-file=C:/metabase-mdr/setup.env
+ *   $env:METABASE_SITE_URL="http://localhost:3001"; $env:METABASE_API_KEY="<YOUR_TEMP_API_KEY>"; node scripts/setup-metabase.mjs; Remove-Item Env:METABASE_API_KEY
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,7 +33,7 @@ const SITE_URL = (process.env.METABASE_SITE_URL || 'http://localhost:3001').trim
 const API_KEY = (process.env.METABASE_API_KEY || '').trim();
 
 if (!API_KEY) {
-  console.error('ERROR: METABASE_API_KEY is missing. Set it in C:\\metabase-mdr\\setup.env or environment.');
+  console.error('ERROR: METABASE_API_KEY is missing. Pass it via environment variable before running.');
   process.exit(1);
 }
 
@@ -82,7 +82,12 @@ async function findSupabaseDatabase() {
     let meta = await mbFetch(`/api/database/${db.id}/metadata`);
     const hasRequiredViews = (m) => {
       const names = new Set((m.tables || []).map((t) => t.name));
-      return names.has('v_analytics_monthly_flow') && names.has('v_analytics_disposal_summary');
+      return (
+        names.has('v_analytics_monthly_flow') &&
+        names.has('v_analytics_stock_health') &&
+        names.has('v_analytics_disposal_summary') &&
+        names.has('v_kewps3_ledger')
+      );
     };
     let ready = hasRequiredViews(meta);
     if (!ready) {
@@ -126,7 +131,7 @@ async function ensureCollection(name) {
     method: 'POST',
     body: JSON.stringify({
       name,
-      description: 'Papan pemuka & kad analitik Sistem Stor Majlis Daerah Raub',
+      description: 'Papan pemuka & kad analitik pengurusan TPS Sistem Stor Majlis Daerah Raub',
       color: '#5138a1',
     }),
   });
@@ -204,34 +209,108 @@ async function main() {
   const existingCards = colItems.filter((i) => i.model === 'card');
   const existingDashboards = colItems.filter((i) => i.model === 'dashboard');
 
-  // Resolve exact field IDs for field-filter dropdowns (verified columns from Phase 1)
+  // Resolve exact field IDs for field-filter dropdowns (verified read-only views)
   const fFlowTahun = getFieldId(meta, 'v_analytics_monthly_flow', 'tahun');
   const fFlowSuku = getFieldId(meta, 'v_analytics_monthly_flow', 'suku');
   const fFlowAlmari = getFieldId(meta, 'v_analytics_monthly_flow', 'almari');
 
-  const fDeptTahun = getFieldId(meta, 'v_analytics_dept_consumption', 'tahun');
-  const fDeptSuku = getFieldId(meta, 'v_analytics_dept_consumption', 'suku');
-  const fDeptAlmari = getFieldId(meta, 'v_analytics_dept_consumption', 'almari');
-  const fDeptKod = getFieldId(meta, 'v_analytics_dept_consumption', 'jabatan_kod');
-
-  const fTopTahun = getFieldId(meta, 'v_analytics_top_items', 'tahun');
-  const fTopSuku = getFieldId(meta, 'v_analytics_top_items', 'suku');
-  const fTopAlmari = getFieldId(meta, 'v_analytics_top_items', 'almari');
-
   const fHealthAlmari = getFieldId(meta, 'v_analytics_stock_health', 'almari');
   const fDisposalTahun = getOptionalFieldId(meta, 'v_analytics_disposal_summary', 'tahun');
 
+  // 6 lean high-level management & TPS cards (fast tunnel load, zero pivot tables on native SQL)
   const cardSpecs = [
     {
-      key: 'flow',
-      name: 'Aliran Terimaan vs Pengeluaran',
-      description: 'Perbandingan bulanan nilai terimaan dan pengeluaran operasi (RM), tanpa baki awal & jualan sisa.',
-      display: 'bar',
+      key: 'trend_outflow',
+      name: 'Trend Pengeluaran Operasi',
+      description:
+        'Perbandingan pengeluaran operasi bulanan berbanding bulan sebelumnya (RM), tidak termasuk JUALAN SISA dan baki awal. Kenaikan perbelanjaan ditanda merah.',
+      display: 'smartscalar',
+      databaseId: db.id,
+      query: `SELECT
+  MAKE_DATE(tahun, bulan, 1) AS "Bulan",
+  ROUND(SUM(keluaran_rm), 2) AS "Pengeluaran Operasi (RM)"
+FROM public.v_analytics_monthly_flow
+WHERE 1=1
+  [[AND {{tahun}}]]
+  [[AND {{suku}}]]
+  [[AND {{almari}}]]
+GROUP BY tahun, bulan
+ORDER BY tahun ASC, bulan ASC;`,
+      templateTags: {
+        tahun: makeFieldFilterTag('tahun', 'Tahun', fFlowTahun, 'number/='),
+        suku: makeFieldFilterTag('suku', 'Suku', fFlowSuku, 'string/='),
+        almari: makeFieldFilterTag('almari', 'Almari', fFlowAlmari, 'string/='),
+      },
+      filterKeys: ['tahun', 'suku', 'almari'],
+      vizSettings: {
+        'scalar.field': 'Pengeluaran Operasi (RM)',
+        'scalar.switch_positive_negative': true,
+        'column_settings': {
+          '["name","Pengeluaran Operasi (RM)"]': {
+            number_style: 'currency',
+            currency: 'MYR',
+            decimals: 2,
+          },
+        },
+      },
+    },
+    {
+      key: 'kps_gauge',
+      name: 'Anggaran Kadar Pusingan Stok (KPS)',
+      description:
+        'Anggaran KPS = Pengeluaran Operasi Tahunan / Purata Nilai Stok ((Nilai Baki Awal + Nilai Stok FIFO Semasa) / 2). Tidak termasuk JUALAN SISA. Sasaran TPS lazim: >= 4.0 setahun.',
+      display: 'scalar',
+      databaseId: db.id,
+      query: `WITH
+  outflow AS (
+    SELECT COALESCE(SUM(keluaran_rm), 0) AS ops_outflow_rm
+    FROM public.v_analytics_monthly_flow
+    WHERE 1=1
+      [[AND {{tahun}}]]
+      [[AND {{almari}}]]
+  ),
+  opening_val AS (
+    SELECT COALESCE(SUM(terimaan_jumlah), 0) AS open_rm
+    FROM public.v_kewps3_ledger
+    WHERE is_opening = true
+  ),
+  closing_val AS (
+    SELECT COALESCE(SUM(nilai_stok_rm), 0) AS curr_rm
+    FROM public.v_analytics_stock_health
+    WHERE is_active = true
+  )
+SELECT
+  ROUND(
+    outflow.ops_outflow_rm / NULLIF((opening_val.open_rm + closing_val.curr_rm) / 2.0, 0),
+    2
+  ) AS "Anggaran KPS"
+FROM outflow, opening_val, closing_val;`,
+      templateTags: {
+        tahun: makeFieldFilterTag('tahun', 'Tahun', fFlowTahun, 'number/='),
+        almari: makeFieldFilterTag('almari', 'Almari', fFlowAlmari, 'string/='),
+      },
+      filterKeys: ['tahun', 'almari'],
+      vizSettings: {
+        'scalar.field': 'Anggaran KPS',
+        'column_settings': {
+          '["name","Anggaran KPS"]': {
+            decimals: 2,
+            suffix: 'x',
+          },
+        },
+      },
+    },
+    {
+      key: 'cum_spend',
+      name: 'Perbelanjaan Terkumpul Tahunan',
+      description:
+        'Garis perbelanjaan operasi terkumpul mengikut bulan (RM), diasingkan daripada JUALAN SISA (sasaran operasi FY 2026: ~RM 46,903.07).',
+      display: 'line',
       databaseId: db.id,
       query: `SELECT
   LPAD(bulan::text, 2, '0') || ' - ' || bulan_nama AS "Bulan",
-  ROUND(SUM(terimaan_rm), 2) AS "Terimaan (RM)",
-  ROUND(SUM(keluaran_rm), 2) AS "Pengeluaran (RM)"
+  ROUND(SUM(keluaran_rm), 2) AS "Pengeluaran Bulanan (RM)",
+  ROUND(SUM(SUM(keluaran_rm)) OVER (ORDER BY bulan ASC), 2) AS "Terkumpul Tahunan (RM)"
 FROM public.v_analytics_monthly_flow
 WHERE 1=1
   [[AND {{tahun}}]]
@@ -247,144 +326,63 @@ ORDER BY bulan ASC;`,
       filterKeys: ['tahun', 'suku', 'almari'],
       vizSettings: {
         'graph.dimensions': ['Bulan'],
-        'graph.metrics': ['Terimaan (RM)', 'Pengeluaran (RM)'],
+        'graph.metrics': ['Terkumpul Tahunan (RM)', 'Pengeluaran Bulanan (RM)'],
         'series_settings': {
-          'Terimaan (RM)': { color: '#059669' },
-          'Pengeluaran (RM)': { color: '#dc2626' },
+          'Terkumpul Tahunan (RM)': { color: '#5138a1', display: 'line' },
+          'Pengeluaran Bulanan (RM)': { color: '#94a3b8', display: 'bar' },
         },
       },
     },
     {
-      key: 'dept',
-      name: 'Pengeluaran Mengikut Jabatan',
-      description: 'Jumlah nilai (RM) dan kuantiti pengeluaran rutin mengikut jabatan (tidak termasuk jualan sisa).',
-      display: 'row',
-      databaseId: db.id,
-      query: `SELECT
-  jabatan_kod AS "Jabatan",
-  ROUND(SUM(jumlah_rm), 2) AS "Nilai (RM)",
-  SUM(jumlah_kuantiti) AS "Kuantiti"
-FROM public.v_analytics_dept_consumption
-WHERE is_disposal = false
-  [[AND {{tahun}}]]
-  [[AND {{suku}}]]
-  [[AND {{almari}}]]
-  [[AND {{jabatan}}]]
-GROUP BY jabatan_kod
-ORDER BY "Nilai (RM)" DESC
-LIMIT 12;`,
-      templateTags: {
-        tahun: makeFieldFilterTag('tahun', 'Tahun', fDeptTahun, 'number/='),
-        suku: makeFieldFilterTag('suku', 'Suku', fDeptSuku, 'string/='),
-        almari: makeFieldFilterTag('almari', 'Almari', fDeptAlmari, 'string/='),
-        jabatan: makeFieldFilterTag('jabatan', 'Jabatan', fDeptKod, 'string/='),
-      },
-      filterKeys: ['tahun', 'suku', 'almari', 'jabatan'],
-      vizSettings: {
-        'graph.dimensions': ['Jabatan'],
-        'graph.metrics': ['Nilai (RM)'],
-        'series_settings': {
-          'Nilai (RM)': { color: '#5138a1' },
-        },
-      },
-    },
-    {
-      key: 'top10',
-      name: 'Top 10 Item Paling Kerap Diminta',
-      description: '10 item paling banyak dikeluarkan mengikut kuantiti dan nilai (RM).',
-      display: 'bar',
-      databaseId: db.id,
-      query: `SELECT
-  no_kod || ' · ' || LEFT(nama_item, 22) AS "Item",
-  SUM(jumlah_keluaran_qty) AS "Kuantiti Keluar",
-  ROUND(SUM(jumlah_keluaran_rm), 2) AS "Nilai (RM)"
-FROM public.v_analytics_top_items
-WHERE 1=1
-  [[AND {{tahun}}]]
-  [[AND {{suku}}]]
-  [[AND {{almari}}]]
-GROUP BY no_kod, nama_item
-ORDER BY "Kuantiti Keluar" DESC
-LIMIT 10;`,
-      templateTags: {
-        tahun: makeFieldFilterTag('tahun', 'Tahun', fTopTahun, 'number/='),
-        suku: makeFieldFilterTag('suku', 'Suku', fTopSuku, 'string/='),
-        almari: makeFieldFilterTag('almari', 'Almari', fTopAlmari, 'string/='),
-      },
-      filterKeys: ['tahun', 'suku', 'almari'],
-      vizSettings: {
-        'graph.dimensions': ['Item'],
-        'graph.metrics': ['Kuantiti Keluar'],
-        'series_settings': {
-          'Kuantiti Keluar': { color: '#7c3aed' },
-        },
-      },
-    },
-    {
-      key: 'donut',
-      name: 'Ringkasan Status Stok Aktif',
-      description: 'Pecahan item aktif mengikut status Sihat, Kritikal, dan Habis.',
+      key: 'ab_tps',
+      name: 'Kumpulan A vs. B (Peraturan 30% / 70% TPS)',
+      description:
+        'Pengelasan nilai stok aktif mengikut Peraturan 30% / 70% TPS (30% item bernilai tertinggi = Kumpulan A; baki 70% = Kumpulan B).',
       display: 'pie',
       databaseId: db.id,
-      query: `SELECT
-  status_stok AS "Status",
-  COUNT(*) AS "Bilangan Item"
-FROM public.v_analytics_stock_health
-WHERE is_active = true
-  [[AND {{almari}}]]
-GROUP BY status_stok
-ORDER BY CASE status_stok WHEN 'Sihat' THEN 1 WHEN 'Kritikal' THEN 2 ELSE 3 END;`,
+      query: `WITH ranked AS (
+  SELECT
+    no_kod,
+    nilai_stok_rm,
+    ROW_NUMBER() OVER (ORDER BY nilai_stok_rm DESC, no_kod ASC) AS rn,
+    COUNT(*) OVER () AS total_cnt,
+    SUM(nilai_stok_rm) OVER () AS total_val
+  FROM public.v_analytics_stock_health
+  WHERE is_active = true
+    AND nilai_stok_rm > 0
+    [[AND {{almari}}]]
+)
+SELECT
+  CASE
+    WHEN rn <= CEIL(total_cnt * 0.30) THEN 'Kumpulan A (30% Teratas)'
+    ELSE 'Kumpulan B (70% Selebihnya)'
+  END AS "Kumpulan TPS",
+  ROUND(SUM(nilai_stok_rm), 2) AS "Nilai Stok (RM)",
+  COUNT(*) AS "Bilangan Item",
+  ROUND(SUM(nilai_stok_rm) * 100.0 / NULLIF(MAX(total_val), 0), 1) AS "Peratus Nilai (%)"
+FROM ranked
+GROUP BY 1
+ORDER BY "Nilai Stok (RM)" DESC;`,
       templateTags: {
         almari: makeFieldFilterTag('almari', 'Almari', fHealthAlmari, 'string/='),
       },
       filterKeys: ['almari'],
       vizSettings: {
-        'pie.dimension': 'Status',
-        'pie.metric': 'Bilangan Item',
+        'pie.dimension': 'Kumpulan TPS',
+        'pie.metric': 'Nilai Stok (RM)',
         'pie.show_legend': true,
         'pie.show_total': true,
         'pie.colors': {
-          Sihat: '#059669',
-          Kritikal: '#d97706',
-          Habis: '#dc2626',
+          'Kumpulan A (30% Teratas)': '#5138a1',
+          'Kumpulan B (70% Selebihnya)': '#a78bfa',
         },
       },
     },
     {
-      key: 'almari',
-      name: 'Kesihatan & Nilai Stok Mengikut Almari',
-      description: 'Pecahan item aktif dan nilai FIFO mengikut almari dan status stok.',
-      display: 'bar',
-      databaseId: db.id,
-      query: `SELECT
-  almari AS "Almari",
-  status_stok AS "Status",
-  COUNT(*) AS "Bilangan Item",
-  ROUND(SUM(nilai_stok_rm), 2) AS "Nilai FIFO (RM)"
-FROM public.v_analytics_stock_health
-WHERE is_active = true
-  [[AND {{almari}}]]
-GROUP BY almari, status_stok
-ORDER BY almari ASC, status_stok ASC;`,
-      templateTags: {
-        almari: makeFieldFilterTag('almari', 'Almari', fHealthAlmari, 'string/='),
-      },
-      filterKeys: ['almari'],
-      vizSettings: {
-        'graph.dimensions': ['Almari', 'Status'],
-        'graph.metrics': ['Bilangan Item'],
-        'stackable.stack_type': 'stacked',
-        'series_settings': {
-          Sihat: { color: '#059669' },
-          Kritikal: { color: '#d97706' },
-          Habis: { color: '#dc2626' },
-        },
-      },
-    },
-    {
-      key: 'slow',
-      name: 'Stok Lambat Bergerak (>= 6 Bulan)',
-      description: 'Item aktif berbaki > 0 tanpa pengeluaran >= 180 hari atau belum pernah dikeluarkan.',
+      key: 'obsolete_tps',
+      name: 'Stok Tidak Aktif / Usang (TPS)',
+      description:
+        'Item aktif berbaki > 0 tanpa pengeluaran >= 180 hari (Perlahan), >= 365 hari (Berisiko), atau >= 730 hari / belum pernah keluar (Usang). Disusun paling lama dahulu.',
       display: 'table',
       databaseId: db.id,
       query: `SELECT
@@ -393,15 +391,20 @@ ORDER BY almari ASC, status_stok ASC;`,
   almari AS "Almari",
   current_stock AS "Baki",
   unit AS "Unit",
-  nilai_stok_rm AS "Nilai (RM)",
+  ROUND(nilai_stok_rm, 2) AS "Nilai FIFO (RM)",
   tarikh_keluar_terakhir AS "Keluar Terakhir",
-  COALESCE(hari_tanpa_pengeluaran::text || ' hari', 'Belum pernah keluar') AS "Hari Tanpa Keluar"
+  COALESCE(hari_tanpa_pengeluaran::text || ' hari', 'Belum pernah keluar') AS "Hari Tanpa Keluar",
+  CASE
+    WHEN hari_tanpa_pengeluaran IS NULL OR hari_tanpa_pengeluaran >= 730 THEN 'Usang (>= 2 Tahun)'
+    WHEN hari_tanpa_pengeluaran >= 365 THEN 'Berisiko (>= 1 Tahun)'
+    ELSE 'Perlahan (>= 6 Bulan)'
+  END AS "Kategori TPS"
 FROM public.v_analytics_stock_health
 WHERE is_active = true
   AND current_stock > 0
   AND (hari_tanpa_pengeluaran IS NULL OR hari_tanpa_pengeluaran >= 180)
   [[AND {{almari}}]]
-ORDER BY nilai_stok_rm DESC;`,
+ORDER BY COALESCE(hari_tanpa_pengeluaran, 99999) DESC, nilai_stok_rm DESC;`,
       templateTags: {
         almari: makeFieldFilterTag('almari', 'Almari', fHealthAlmari, 'string/='),
       },
@@ -411,7 +414,8 @@ ORDER BY nilai_stok_rm DESC;`,
     {
       key: 'disposal',
       name: 'Pelupusan / Jualan Sisa',
-      description: 'Ringkasan transaksi pelupusan / jualan sisa (diasingkan daripada pengeluaran rutin jabatan).',
+      description:
+        'Ringkasan audit pelupusan / jualan sisa (diasingkan daripada pengeluaran operasi jabatan).',
       display: 'table',
       databaseId: db.id,
       query: fDisposalTahun
@@ -445,7 +449,7 @@ ORDER BY tarikh DESC, reference_no ASC;`,
     },
   ];
 
-  console.log('\nVerifying SQL queries & upserting cards...');
+  console.log('\nVerifying SQL queries & upserting 6 TPS / management cards...');
   const cardsByKey = {};
   for (const spec of cardSpecs) {
     await testNativeQuery(db.id, spec.query, spec.templateTags, spec.name);
@@ -453,7 +457,7 @@ ORDER BY tarikh DESC, reference_no ASC;`,
     cardsByKey[spec.key] = { card, spec };
   }
 
-  // Create or reuse Dashboard "Analitik Stor MDR"
+  // Reuse existing Dashboard "Analitik Stor MDR" to preserve Dashboard ID & embedding settings
   const DASHBOARD_NAME = 'Analitik Stor MDR';
   let dashboard = existingDashboards.find((d) => d.name === DASHBOARD_NAME && !d.archived);
   if (!dashboard) {
@@ -461,7 +465,7 @@ ORDER BY tarikh DESC, reference_no ASC;`,
       method: 'POST',
       body: JSON.stringify({
         name: DASHBOARD_NAME,
-        description: 'Papan pemuka interaktif pengurusan stor & inventori Majlis Daerah Raub (FIFO)',
+        description: 'Papan pemuka trend pengurusan & TPS (Tatacara Pengurusan Stor) Majlis Daerah Raub',
         collection_id: collection.id,
       }),
     });
@@ -513,15 +517,14 @@ ORDER BY tarikh DESC, reference_no ASC;`,
     }));
   }
 
-  // 24-column responsive layout (Metabase v0.49+ dashcards format)
+  // Lean 24-column executive layout (6 cards)
   const layout = [
-    { key: 'flow', row: 0, col: 0, size_x: 12, size_y: 8 },
-    { key: 'dept', row: 0, col: 12, size_x: 12, size_y: 8 },
-    { key: 'top10', row: 8, col: 0, size_x: 12, size_y: 8 },
-    { key: 'donut', row: 8, col: 12, size_x: 5, size_y: 8 },
-    { key: 'almari', row: 8, col: 17, size_x: 7, size_y: 8 },
-    { key: 'slow', row: 16, col: 0, size_x: 24, size_y: 9 },
-    { key: 'disposal', row: 25, col: 0, size_x: 24, size_y: 6 },
+    { key: 'trend_outflow', row: 0, col: 0, size_x: 12, size_y: 5 },
+    { key: 'kps_gauge', row: 0, col: 12, size_x: 12, size_y: 5 },
+    { key: 'cum_spend', row: 5, col: 0, size_x: 15, size_y: 8 },
+    { key: 'ab_tps', row: 5, col: 15, size_x: 9, size_y: 8 },
+    { key: 'obsolete_tps', row: 13, col: 0, size_x: 24, size_y: 9 },
+    { key: 'disposal', row: 22, col: 0, size_x: 24, size_y: 5 },
   ];
 
   const dashcards = layout.map((slot, idx) => {
@@ -542,7 +545,7 @@ ORDER BY tarikh DESC, reference_no ASC;`,
     method: 'PUT',
     body: JSON.stringify({
       name: DASHBOARD_NAME,
-      description: 'Papan pemuka interaktif pengurusan stor & inventori Majlis Daerah Raub (FIFO)',
+      description: 'Papan pemuka trend pengurusan & TPS (Tatacara Pengurusan Stor) Majlis Daerah Raub',
       parameters,
       dashcards,
       enable_embedding: true,
@@ -556,7 +559,7 @@ ORDER BY tarikh DESC, reference_no ASC;`,
   });
 
   console.log('\n============================================================');
-  console.log(`SUCCESS! Dashboard "${DASHBOARD_NAME}" configured & embedded.`);
+  console.log(`SUCCESS! Dashboard "${DASHBOARD_NAME}" updated with 6 TPS cards.`);
   console.log(`METABASE_DASHBOARD_ID=${dashboard.id}`);
   console.log(`Dashboard URL: ${SITE_URL}/dashboard/${dashboard.id}`);
   console.log('============================================================');

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -9,9 +9,17 @@ import {
   KeyboardAvoidingView,
   Platform,
   Modal,
+  ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
+import {
+  INACTIVE_ACCOUNT_MESSAGE,
+  mapSupabaseAuthError,
+  validateLoginFields,
+  type LoginFieldErrors,
+} from '../lib/authValidation';
 
 export default function LoginScreen({
   onNavigateToSignUp,
@@ -25,6 +33,10 @@ export default function LoginScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
+
+  const emailInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // Forgot Password States (Step 1: email, Step 2: link or OTP code)
   const [showResetModal, setShowResetModal] = useState(false);
@@ -37,18 +49,45 @@ export default function LoginScreen({
 
   async function signInWithEmail() {
     setErrorMsg('');
-    if (!email.trim() || !password) return setErrorMsg('Sila isi e-mel dan kata laluan.');
+    const check = validateLoginFields({ email, password });
+    setFieldErrors(check.errors);
+    if (check.firstInvalidField) {
+      setErrorMsg(check.summary || 'Sila semak maklumat log masuk anda.');
+      if (check.firstInvalidField === 'email') emailInputRef.current?.focus();
+      else passwordInputRef.current?.focus();
+      return;
+    }
 
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-    if (error) {
-      setErrorMsg('E-mel atau Kata Laluan salah.');
+      if (error) {
+        setErrorMsg(mapSupabaseAuthError(error, 'login'));
+        return;
+      }
+
+      if (data?.user) {
+        const { data: profile } = await supabase
+          .from('users')
+          .select('is_active')
+          .eq('id', data.user.id)
+          .maybeSingle();
+
+        if (profile && profile.is_active === false) {
+          await supabase.auth.signOut();
+          setErrorMsg(INACTIVE_ACCOUNT_MESSAGE);
+          return;
+        }
+      }
+    } catch (err) {
+      setErrorMsg(mapSupabaseAuthError(err, 'login'));
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   function openResetModal() {
@@ -122,6 +161,12 @@ export default function LoginScreen({
     <View style={styles.container}>
       <Image source={require('../assets/bg-login-2.png')} style={styles.backgroundImage} resizeMode="cover" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardContainer}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          style={{ width: '100%' }}
+        >
         <View style={styles.glassCard}>
           <View style={styles.logoContainer}>
             <Image
@@ -140,33 +185,55 @@ export default function LoginScreen({
             </View>
           )}
 
-          <View style={styles.inputContainer}>
-            <Feather name="user" size={20} color="#9ca3af" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="E-mel (Sistem)"
-              placeholderTextColor="#9ca3af"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              keyboardType="email-address"
-            />
+          <View style={styles.fieldGroup}>
+            <View style={[styles.inputContainer, fieldErrors.email && styles.inputError]}>
+              <Feather name="user" size={20} color={fieldErrors.email ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+              <TextInput
+                ref={emailInputRef}
+                style={styles.input}
+                placeholder="E-mel (Sistem)"
+                placeholderTextColor="#9ca3af"
+                value={email}
+                onChangeText={(text) => {
+                  setEmail(text);
+                  if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                  if (errorMsg) setErrorMsg('');
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
+              />
+            </View>
+            {fieldErrors.email ? <Text style={styles.fieldErrorText}>{fieldErrors.email}</Text> : null}
           </View>
 
-          <View style={styles.inputContainer}>
-            <Feather name="lock" size={20} color="#9ca3af" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Kata Laluan"
-              placeholderTextColor="#9ca3af"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-            />
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Feather name={showPassword ? 'eye' : 'eye-off'} size={20} color="#9ca3af" />
-            </TouchableOpacity>
+          <View style={styles.fieldGroup}>
+            <View style={[styles.inputContainer, fieldErrors.password && styles.inputError]}>
+              <Feather name="lock" size={20} color={fieldErrors.password ? '#ef4444' : '#9ca3af'} style={styles.inputIcon} />
+              <TextInput
+                ref={passwordInputRef}
+                style={styles.input}
+                placeholder="Kata Laluan"
+                placeholderTextColor="#9ca3af"
+                value={password}
+                onChangeText={(text) => {
+                  setPassword(text);
+                  if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                  if (errorMsg) setErrorMsg('');
+                }}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={signInWithEmail}
+              />
+              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Feather name={showPassword ? 'eye' : 'eye-off'} size={20} color="#9ca3af" />
+              </TouchableOpacity>
+            </View>
+            {fieldErrors.password ? <Text style={styles.fieldErrorText}>{fieldErrors.password}</Text> : null}
           </View>
 
           {/* Forgot Password Link */}
@@ -174,9 +241,22 @@ export default function LoginScreen({
             <Text style={styles.forgotPasswordText}>Lupa Kata Laluan?</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.loginButton} onPress={signInWithEmail} disabled={loading}>
-            <Text style={styles.loginButtonText}>{loading ? 'Memuatkan...' : 'Log Masuk'}</Text>
-            <Feather name="arrow-right" size={20} color="#fff" style={{ marginLeft: 8 }} />
+          <TouchableOpacity
+            style={[styles.loginButton, loading && styles.loginButtonDisabled]}
+            onPress={signInWithEmail}
+            disabled={loading}
+          >
+            {loading ? (
+              <>
+                <ActivityIndicator size="small" color="#ffffff" style={{ marginRight: 8 }} />
+                <Text style={styles.loginButtonText}>Menyemak...</Text>
+              </>
+            ) : (
+              <>
+                <Text style={styles.loginButtonText}>Log Masuk</Text>
+                <Feather name="arrow-right" size={20} color="#fff" style={{ marginLeft: 8 }} />
+              </>
+            )}
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.signupWrap} onPress={onNavigateToSignUp}>
@@ -185,6 +265,7 @@ export default function LoginScreen({
             </Text>
           </TouchableOpacity>
         </View>
+        </ScrollView>
       </KeyboardAvoidingView>
 
       {/* Forgot Password Modal */}
@@ -307,7 +388,8 @@ export default function LoginScreen({
 const styles = StyleSheet.create({
   container: { flex: 1 },
   backgroundImage: { position: 'absolute', width: '100%', height: '100%' },
-  keyboardContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  keyboardContainer: { flex: 1 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   glassCard: { width: '100%', maxWidth: 400, backgroundColor: 'rgba(255, 255, 255, 0.90)', borderRadius: 32, padding: 32, borderWidth: 1.5, borderColor: 'rgba(255, 255, 255, 0.6)', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.1, shadowRadius: 20, elevation: 10 },
   logoContainer: { alignItems: 'center', marginBottom: 24 },
   logoImage: { width: 84, height: 84, marginBottom: 12 },
@@ -319,7 +401,10 @@ const styles = StyleSheet.create({
   infoBox: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#f0fdf4', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#bbf7d0', marginBottom: 16 },
   infoText: { color: '#166534', fontWeight: '600', marginLeft: 8, fontSize: 13, flex: 1, lineHeight: 18 },
 
-  inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, paddingHorizontal: 16, height: 56, marginBottom: 12 },
+  fieldGroup: { marginBottom: 12 },
+  inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, paddingHorizontal: 16, height: 56 },
+  inputError: { borderColor: '#ef4444', backgroundColor: '#fef2f2' },
+  fieldErrorText: { color: '#dc2626', fontSize: 12, fontWeight: '600', marginTop: 5, marginLeft: 4 },
   inputIcon: { marginRight: 12 },
   input: { flex: 1, fontSize: 16, color: '#1f2937' },
   eyeIcon: { padding: 8 },
@@ -328,6 +413,7 @@ const styles = StyleSheet.create({
   forgotPasswordText: { color: '#5138a1', fontSize: 13, fontWeight: '700' },
 
   loginButton: { flexDirection: 'row', backgroundColor: '#5138a1', height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginTop: 4, shadowColor: '#5138a1', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
+  loginButtonDisabled: { opacity: 0.7 },
   loginButtonText: { color: '#ffffff', fontSize: 16, fontWeight: '700' },
   signupWrap: { marginTop: 24, alignItems: 'center' },
   signupText: { color: '#4b5563', fontSize: 14 },

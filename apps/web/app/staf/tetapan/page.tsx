@@ -1,16 +1,27 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '../../../lib/supabase/client';
 import { useStaff } from '../_components/StaffProvider';
 import SignaturePad from '../_components/SignaturePad';
 import Icon from '../_components/Icon';
-import { FALLBACK_DEPARTMENTS } from '../_lib/staff';
+import { FALLBACK_DEPARTMENTS, normRole } from '../_lib/staff';
 
 type Msg = { type: 'ok' | 'err'; text: string } | null;
+type ProfileFieldErrors = {
+  department_id?: string;
+  full_name?: string;
+  jawatan?: string;
+  phone?: string;
+  signature?: string;
+};
+
+const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
 // 1:1 mirror of apps/mobile/screens/SettingsScreen.tsx
 export default function StaffSettingsPage() {
+  const router = useRouter();
   const { profile, email, departmentName, refreshProfile } = useStaff();
 
   const [departments, setDepartments] = useState(FALLBACK_DEPARTMENTS);
@@ -26,6 +37,13 @@ export default function StaffSettingsPage() {
 
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
+  const [fieldErrors, setFieldErrors] = useState<ProfileFieldErrors>({});
+
+  const deptBtnRef = useRef<HTMLButtonElement>(null);
+  const fullNameRef = useRef<HTMLInputElement>(null);
+  const jawatanRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const signatureBoxRef = useRef<HTMLDivElement>(null);
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -55,18 +73,62 @@ export default function StaffSettingsPage() {
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
     setMsg(null);
+
+    const errors: ProfileFieldErrors = {};
+    const missingLabels: string[] = [];
+
+    if (!departmentId) {
+      errors.department_id = 'Sila pilih jabatan atau unit anda.';
+      missingLabels.push('Jabatan');
+    }
     if (!fullName.trim()) {
-      setMsg({ type: 'err', text: 'Nama penuh diperlukan.' });
+      errors.full_name = 'Sila masukkan nama penuh anda.';
+      missingLabels.push('Nama Penuh');
+    }
+    if (!jawatan.trim()) {
+      errors.jawatan = 'Sila masukkan jawatan anda.';
+      missingLabels.push('Jawatan');
+    }
+    if (phone.trim() && !PHONE_REGEX.test(phone.trim())) {
+      errors.phone = 'Format no. telefon tidak sah (cth: 012-3456789).';
+      missingLabels.push('No. Telefon (format tidak sah)');
+    }
+    if (!signature || !signature.trim()) {
+      errors.signature = 'Sila lukis atau muat naik tandatangan digital anda.';
+      missingLabels.push('Tandatangan Digital');
+    }
+
+    setFieldErrors(errors);
+    if (missingLabels.length > 0) {
+      setMsg({
+        type: 'err',
+        text: `Sila lengkapkan / betulkan maklumat wajib berikut sebelum menyimpan: ${missingLabels.join(', ')}.`,
+      });
+      if (errors.department_id) {
+        deptBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        deptBtnRef.current?.focus();
+      } else if (errors.full_name) {
+        fullNameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        fullNameRef.current?.focus();
+      } else if (errors.jawatan) {
+        jawatanRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        jawatanRef.current?.focus();
+      } else if (errors.phone) {
+        phoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        phoneRef.current?.focus();
+      } else if (errors.signature) {
+        signatureBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       return;
     }
 
     setSaving(true);
     const updatePayload: Record<string, string | number | null> = {
       full_name: fullName.trim(),
-      jawatan: jawatan.trim() || null,
+      jawatan: jawatan.trim(),
       staff_no: staffNo.trim() || null,
       phone: phone.trim() || null,
-      signature_data: signature || null,
+      signature_data: signature,
     };
     if (departmentId) {
       updatePayload.department_id = departmentId;
@@ -82,8 +144,14 @@ export default function StaffSettingsPage() {
       setMsg({ type: 'err', text: error.message });
       return;
     }
-    setMsg({ type: 'ok', text: 'Profil dan tandatangan berjaya disimpan.' });
+    setMsg({ type: 'ok', text: 'Profil dan tandatangan berjaya disimpan. Mengalihkan ke Halaman Utama...' });
     await refreshProfile();
+
+    const role = normRole(profile.role);
+    const homePath = role === 'admin' ? '/admin' : role === 'officer' ? '/dashboard' : '/staf';
+    setTimeout(() => {
+      router.replace(homePath);
+    }, 750);
   }
 
   async function changePassword(e: React.FormEvent) {
@@ -130,10 +198,20 @@ export default function StaffSettingsPage() {
 
   return (
     <div className="p-4 pb-12 animate-[staf-fade-in_220ms_ease-out]">
-      <form onSubmit={saveProfile}>
+      <form onSubmit={saveProfile} noValidate>
+        {msg && (
+          <div className="mb-3">
+            <Banner m={msg} />
+          </div>
+        )}
         {/* PROFILE CARD */}
         <div className="mb-4 rounded-[18px] border border-[#ede9fe] bg-white p-[18px]">
-          <h2 className="mb-3 text-[16px] font-extrabold text-[#3b2a7a]">Maklumat Pengguna</h2>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-[16px] font-extrabold text-[#3b2a7a]">Maklumat Pengguna</h2>
+            <span className="text-[11px] font-semibold text-[#6b7280]">
+              <span className="text-red-600">*</span> Wajib diisi
+            </span>
+          </div>
 
           <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">
             E-mel (tidak boleh diubah)
@@ -145,7 +223,9 @@ export default function StaffSettingsPage() {
             className="w-full rounded-[12px] border border-[#e5e7eb] bg-[#f3f4f6] px-3 py-2.5 text-[14px] text-[#6b7280]"
           />
 
-          <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">Jabatan</label>
+          <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">
+            Jabatan <span className="text-red-600">*</span>
+          </label>
           {profile.department_id && department ? (
             <input
               type="text"
@@ -154,35 +234,74 @@ export default function StaffSettingsPage() {
               className="w-full rounded-[12px] border border-[#e5e7eb] bg-[#f3f4f6] px-3 py-2.5 text-[14px] text-[#6b7280]"
             />
           ) : (
-            <button
-              type="button"
-              onClick={() => setShowDeptModal(true)}
-              className="flex w-full items-center justify-between rounded-[12px] border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2.5 text-left text-[14px]"
-            >
-              <span className={`truncate pr-2 ${department ? 'text-[#1f2937]' : 'text-[#9ca3af]'}`}>
-                {department || 'Pilih Jabatan anda'}
-              </span>
-              <Icon name="chevronDown" className="h-[18px] w-[18px] shrink-0 text-[#6b7280]" />
-            </button>
+            <>
+              <button
+                ref={deptBtnRef}
+                type="button"
+                onClick={() => setShowDeptModal(true)}
+                aria-invalid={Boolean(fieldErrors.department_id)}
+                className={`flex w-full items-center justify-between rounded-[12px] border px-3 py-2.5 text-left text-[14px] ${
+                  fieldErrors.department_id
+                    ? 'border-red-500 bg-red-50/60'
+                    : 'border-[#e5e7eb] bg-[#f9fafb]'
+                }`}
+              >
+                <span className={`truncate pr-2 ${department ? 'text-[#1f2937]' : 'text-[#9ca3af]'}`}>
+                  {department || 'Pilih Jabatan anda'}
+                </span>
+                <Icon name="chevronDown" className="h-[18px] w-[18px] shrink-0 text-[#6b7280]" />
+              </button>
+              {fieldErrors.department_id && (
+                <p className="mt-1 text-[11px] font-semibold text-red-600">{fieldErrors.department_id}</p>
+              )}
+            </>
           )}
 
-          <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">Nama Penuh</label>
+          <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">
+            Nama Penuh <span className="text-red-600">*</span>
+          </label>
           <input
+            ref={fullNameRef}
             type="text"
             value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
+            onChange={(e) => {
+              setFullName(e.target.value);
+              if (fieldErrors.full_name) setFieldErrors((p) => ({ ...p, full_name: undefined }));
+            }}
             placeholder="Nama penuh"
-            className="w-full rounded-[12px] border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2.5 text-[14px] text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#5138a1] focus:outline-none"
+            aria-invalid={Boolean(fieldErrors.full_name)}
+            className={`w-full rounded-[12px] border px-3 py-2.5 text-[14px] text-[#1f2937] placeholder:text-[#9ca3af] focus:outline-none ${
+              fieldErrors.full_name
+                ? 'border-red-500 bg-red-50/60 focus:border-red-500'
+                : 'border-[#e5e7eb] bg-[#f9fafb] focus:border-[#5138a1]'
+            }`}
           />
+          {fieldErrors.full_name && (
+            <p className="mt-1 text-[11px] font-semibold text-red-600">{fieldErrors.full_name}</p>
+          )}
 
-          <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">Jawatan</label>
+          <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">
+            Jawatan <span className="text-red-600">*</span>
+          </label>
           <input
+            ref={jawatanRef}
             type="text"
             value={jawatan}
-            onChange={(e) => setJawatan(e.target.value)}
+            onChange={(e) => {
+              setJawatan(e.target.value);
+              if (fieldErrors.jawatan) setFieldErrors((p) => ({ ...p, jawatan: undefined }));
+            }}
             placeholder="Cth: Penolong Akauntan"
-            className="w-full rounded-[12px] border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2.5 text-[14px] text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#5138a1] focus:outline-none"
+            aria-invalid={Boolean(fieldErrors.jawatan)}
+            className={`w-full rounded-[12px] border px-3 py-2.5 text-[14px] text-[#1f2937] placeholder:text-[#9ca3af] focus:outline-none ${
+              fieldErrors.jawatan
+                ? 'border-red-500 bg-red-50/60 focus:border-red-500'
+                : 'border-[#e5e7eb] bg-[#f9fafb] focus:border-[#5138a1]'
+            }`}
           />
+          {fieldErrors.jawatan && (
+            <p className="mt-1 text-[11px] font-semibold text-red-600">{fieldErrors.jawatan}</p>
+          )}
 
           <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">No. Staf</label>
           <input
@@ -195,24 +314,50 @@ export default function StaffSettingsPage() {
 
           <label className="mt-2.5 mb-1 block text-[12px] font-bold text-[#4b5563]">No. Telefon</label>
           <input
+            ref={phoneRef}
             type="tel"
             value={phone}
-            onChange={(e) => setPhone(e.target.value)}
+            onChange={(e) => {
+              setPhone(e.target.value);
+              if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: undefined }));
+            }}
             placeholder="01x-xxxxxxx"
-            className="w-full rounded-[12px] border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2.5 text-[14px] text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#5138a1] focus:outline-none"
+            aria-invalid={Boolean(fieldErrors.phone)}
+            className={`w-full rounded-[12px] border px-3 py-2.5 text-[14px] text-[#1f2937] placeholder:text-[#9ca3af] focus:outline-none ${
+              fieldErrors.phone
+                ? 'border-red-500 bg-red-50/60 focus:border-red-500'
+                : 'border-[#e5e7eb] bg-[#f9fafb] focus:border-[#5138a1]'
+            }`}
           />
+          {fieldErrors.phone && (
+            <p className="mt-1 text-[11px] font-semibold text-red-600">{fieldErrors.phone}</p>
+          )}
         </div>
 
         {/* SIGNATURE CARD */}
         <div
           id="tandatangan"
-          className="mb-4 scroll-mt-20 rounded-[18px] border border-[#ede9fe] bg-white p-[18px]"
+          ref={signatureBoxRef}
+          className={`mb-4 scroll-mt-20 rounded-[18px] border bg-white p-[18px] ${
+            fieldErrors.signature ? 'border-red-400' : 'border-[#ede9fe]'
+          }`}
         >
-          <h2 className="mb-3 text-[16px] font-extrabold text-[#3b2a7a]">Tandatangan Digital</h2>
+          <h2 className="mb-3 text-[16px] font-extrabold text-[#3b2a7a]">
+            Tandatangan Digital <span className="text-red-600">*</span>
+          </h2>
           <p className="mb-3 text-[12px] leading-[18px] text-[#6b7280]">
             Tandatangan ini akan dipaparkan pada borang KEW.PS-8 anda (Pemohon dan Perakuan Penerimaan) bagi menggantikan teks &ldquo;secara elektronik&rdquo;. Permohonan yang telah dihantar tidak berubah; tandatangan baharu hanya digunakan untuk permohonan seterusnya.
           </p>
-          <SignaturePad value={signature} onChange={setSignature} />
+          <SignaturePad
+            value={signature}
+            onChange={(val) => {
+              setSignature(val);
+              if (val && fieldErrors.signature) setFieldErrors((p) => ({ ...p, signature: undefined }));
+            }}
+          />
+          {fieldErrors.signature && (
+            <p className="mt-2 text-[11px] font-semibold text-red-600">{fieldErrors.signature}</p>
+          )}
           <Banner m={msg} />
           <button
             type="submit"

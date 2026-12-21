@@ -394,7 +394,12 @@ export default function MainLayout() {
             refreshKey={catalogRefreshKey}
           />
         )}
-        {currentScreen === 'Tetapan' && <SettingsScreen onProfileUpdated={fetchGlobalData} />}
+        {currentScreen === 'Tetapan' && (
+          <SettingsScreen
+            onProfileUpdated={fetchGlobalData}
+            onProfileSavedNavigateHome={() => navigateTo('Home')}
+          />
+        )}
         {currentScreen === 'Panduan' && (
           <ScrollView contentContainerStyle={styles.guideScroll} showsVerticalScrollIndicator={false}>
             <View style={styles.guideCard}>

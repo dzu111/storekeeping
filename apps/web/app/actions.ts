@@ -1,48 +1,77 @@
-'use server'
+'use server';
 
 import { redirect } from 'next/navigation';
 import { createClient } from '../lib/supabase/server';
+import {
+  DUPLICATE_EMAIL_MESSAGE,
+  INACTIVE_ACCOUNT_MESSAGE,
+  mapSupabaseAuthError,
+  validateLoginFields,
+  validateSignUpFields,
+} from '../lib/authValidation';
+
+function isNextRedirectError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'digest' in err &&
+    typeof (err as { digest?: unknown }).digest === 'string' &&
+    (err as { digest: string }).digest.startsWith('NEXT_REDIRECT')
+  );
+}
 
 export async function loginOfficer(formData: FormData) {
   const email = ((formData.get('email') as string) || '').trim();
   const password = (formData.get('password') as string) || '';
 
-  if (!email || !password) {
-    return { error: 'Sila isi e-mel dan kata laluan.' };
+  const check = validateLoginFields({ email, password });
+  if (check.firstInvalidField) {
+    return {
+      error: check.summary || 'Sila isi e-mel dan kata laluan yang sah.',
+      fieldErrors: check.errors,
+    };
   }
 
-  // Initialize the Supabase server client
-  const supabase = await createClient();
+  try {
+    const supabase = await createClient();
 
-  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
 
-  if (authError) {
-    return { error: 'E-mel atau kata laluan tidak sah.' };
-  }
-
-  // Verify user role and redirect to the matching portal
-  if (authData.user) {
-    const { data: profile } = await supabase
-      .from('users')
-      .select('role')
-      .eq('id', authData.user.id)
-      .maybeSingle();
-
-    const role = profile?.role?.trim().toLowerCase();
-
-    if (role === 'admin') {
-      redirect('/admin');
-    } else if (role === 'officer') {
-      redirect('/dashboard');
-    } else {
-      redirect('/staf');
+    if (authError) {
+      return { error: mapSupabaseAuthError(authError, 'login') };
     }
-  }
 
-  return { error: 'Ralat pelayan.' };
+    if (authData.user) {
+      const { data: profile } = await supabase
+        .from('users')
+        .select('role, is_active')
+        .eq('id', authData.user.id)
+        .maybeSingle();
+
+      if (profile && profile.is_active === false) {
+        await supabase.auth.signOut();
+        return { error: INACTIVE_ACCOUNT_MESSAGE };
+      }
+
+      const role = profile?.role?.trim().toLowerCase();
+
+      if (role === 'admin') {
+        redirect('/admin');
+      } else if (role === 'officer') {
+        redirect('/dashboard');
+      } else {
+        redirect('/staf');
+      }
+    }
+
+    return { error: 'Ralat pelayan. Sila cuba sebentar lagi.' };
+  } catch (err) {
+    if (isNextRedirectError(err)) throw err;
+    return { error: mapSupabaseAuthError(err, 'login') };
+  }
 }
 
 export async function signUpStaff(formData: FormData) {
@@ -53,45 +82,67 @@ export async function signUpStaff(formData: FormData) {
   const password = (formData.get('password') as string) || '';
   const confirmPassword = (formData.get('confirm_password') as string) || '';
 
-  if (!fullName || !jawatan || !departmentId || !email || !password || !confirmPassword) {
-    return { error: 'Sila isi semua maklumat pendaftaran.' };
-  }
-  if (password.length < 6) {
-    return { error: 'Kata laluan mesti sekurang-kurangnya 6 aksara.' };
-  }
-  if (password !== confirmPassword) {
-    return { error: 'Kata laluan tidak sepadan.' };
-  }
-
-  const supabase = await createClient();
-
-  const { data: authData, error: authError } = await supabase.auth.signUp({
+  const check = validateSignUpFields({
+    full_name: fullName,
+    jawatan,
+    department_id: departmentId,
     email,
     password,
-    options: {
-      data: {
-        full_name: fullName,
-        jawatan,
-        department_id: departmentId,
-      },
-    },
+    confirm_password: confirmPassword,
   });
 
-  if (authError) {
-    return { error: authError.message };
+  if (check.firstInvalidField) {
+    return {
+      error: check.summary || 'Sila isi semua maklumat pendaftaran yang diperlukan.',
+      fieldErrors: check.errors,
+    };
   }
 
-  if (authData.session) {
-    redirect('/staf');
-  }
+  try {
+    const supabase = await createClient();
 
-  if (authData.user) {
-    const { data: signInData } = await supabase.auth.signInWithPassword({ email, password });
-    if (signInData?.session) {
+    const { data: authData, error: authError } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          full_name: fullName,
+          jawatan,
+          department_id: departmentId,
+        },
+      },
+    });
+
+    if (authError) {
+      return { error: mapSupabaseAuthError(authError, 'signup') };
+    }
+
+    // Supabase returns a user with empty identities array when email is already registered (when email confirmation is on)
+    if (authData.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+      return {
+        error: DUPLICATE_EMAIL_MESSAGE,
+        fieldErrors: { email: DUPLICATE_EMAIL_MESSAGE },
+      };
+    }
+
+    if (authData.session) {
       redirect('/staf');
     }
-    return { success: 'Pendaftaran berjaya. Sila log masuk untuk ke Halaman Utama.' };
-  }
 
-  return { error: 'Ralat pelayan semasa pendaftaran.' };
+    if (authData.user) {
+      const { data: signInData } = await supabase.auth.signInWithPassword({ email, password });
+      if (signInData?.session) {
+        redirect('/staf');
+      }
+      return {
+        success:
+          'Pendaftaran berjaya! Sila semak peti masuk e-mel anda (termasuk folder spam) untuk pengesahan jika diminta, kemudian log masuk.',
+      };
+    }
+
+    return { error: 'Ralat pelayan semasa pendaftaran. Sila cuba sebentar lagi.' };
+  } catch (err) {
+    if (isNextRedirectError(err)) throw err;
+    return { error: mapSupabaseAuthError(err, 'signup') };
+  }
 }

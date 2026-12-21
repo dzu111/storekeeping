@@ -1,9 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { loginOfficer, signUpStaff } from './actions';
 import { createClient } from '../lib/supabase/client';
+import {
+  MIN_PASSWORD_LENGTH,
+  mapSupabaseAuthError,
+  validateLoginFields,
+  validateSignUpFields,
+  type LoginFieldErrors,
+  type SignUpFieldErrors,
+} from '../lib/authValidation';
 
 type DepartmentOpt = { id: number; name: string; department_code?: string | null };
 
@@ -29,6 +37,17 @@ const FALLBACK_DEPARTMENTS: DepartmentOpt[] = [
 export default function LoginPage() {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginErrors, setLoginErrors] = useState<LoginFieldErrors>({});
+
+  const [signUpFullName, setSignUpFullName] = useState('');
+  const [signUpJawatan, setSignUpJawatan] = useState('');
+  const [signUpDeptId, setSignUpDeptId] = useState('');
+  const [signUpEmail, setSignUpEmail] = useState('');
+  const [signUpPassword, setSignUpPassword] = useState('');
+  const [signUpConfirmPassword, setSignUpConfirmPassword] = useState('');
+  const [signUpErrors, setSignUpErrors] = useState<SignUpFieldErrors>({});
+
   const [showPassword, setShowPassword] = useState(false);
   const [showSignUpPassword, setShowSignUpPassword] = useState(false);
   const [showSignUpConfirmPassword, setShowSignUpConfirmPassword] = useState(false);
@@ -36,6 +55,16 @@ export default function LoginPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [departments, setDepartments] = useState<DepartmentOpt[]>(FALLBACK_DEPARTMENTS);
+
+  // Refs for focus jump to first invalid field
+  const loginEmailRef = useRef<HTMLInputElement>(null);
+  const loginPasswordRef = useRef<HTMLInputElement>(null);
+  const signUpNameRef = useRef<HTMLInputElement>(null);
+  const signUpJawatanRef = useRef<HTMLInputElement>(null);
+  const signUpDeptRef = useRef<HTMLSelectElement>(null);
+  const signUpEmailRef = useRef<HTMLInputElement>(null);
+  const signUpPasswordRef = useRef<HTMLInputElement>(null);
+  const signUpConfirmRef = useRef<HTMLInputElement>(null);
 
   // Forgot Password States (1:1 with apps/mobile LoginScreen.tsx + UpdatePasswordScreen.tsx)
   const [showResetModal, setShowResetModal] = useState(false);
@@ -63,32 +92,93 @@ export default function LoginPage() {
       });
   }, [mode]);
 
-  const handleLogin = async (formData: FormData) => {
-    setLoading(true);
+  const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const response = await loginOfficer(formData);
+    const check = validateLoginFields({ email: loginEmail, password: loginPassword });
+    setLoginErrors(check.errors);
+    if (check.firstInvalidField) {
+      setErrorMessage(check.summary);
+      if (check.firstInvalidField === 'email') loginEmailRef.current?.focus();
+      else loginPasswordRef.current?.focus();
+      return;
+    }
 
-    if (response?.error) {
-      setErrorMessage(response.error);
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.set('email', loginEmail.trim());
+      formData.set('password', loginPassword);
+
+      const response = await loginOfficer(formData);
+      if (response?.error) {
+        setErrorMessage(response.error);
+        if (response.fieldErrors) setLoginErrors(response.fieldErrors);
+        setLoading(false);
+      }
+    } catch (err) {
+      setErrorMessage(mapSupabaseAuthError(err, 'login'));
       setLoading(false);
     }
   };
 
-  const handleSignUp = async (formData: FormData) => {
-    setLoading(true);
+  const handleSignUpSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const response = await signUpStaff(formData);
+    const check = validateSignUpFields({
+      full_name: signUpFullName,
+      jawatan: signUpJawatan,
+      department_id: signUpDeptId,
+      email: signUpEmail,
+      password: signUpPassword,
+      confirm_password: signUpConfirmPassword,
+    });
+    setSignUpErrors(check.errors);
 
-    if (response?.error) {
-      setErrorMessage(response.error);
-      setLoading(false);
-    } else if (response?.success) {
-      setSuccessMessage(response.success);
-      setMode('login');
+    if (check.firstInvalidField) {
+      setErrorMessage(check.summary);
+      const focusMap: Record<keyof SignUpFieldErrors, () => void> = {
+        full_name: () => signUpNameRef.current?.focus(),
+        jawatan: () => signUpJawatanRef.current?.focus(),
+        department_id: () => signUpDeptRef.current?.focus(),
+        email: () => signUpEmailRef.current?.focus(),
+        password: () => signUpPasswordRef.current?.focus(),
+        confirm_password: () => signUpConfirmRef.current?.focus(),
+      };
+      focusMap[check.firstInvalidField]();
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.set('full_name', signUpFullName.trim());
+      formData.set('jawatan', signUpJawatan.trim());
+      formData.set('department_id', signUpDeptId);
+      formData.set('email', signUpEmail.trim());
+      formData.set('password', signUpPassword);
+      formData.set('confirm_password', signUpConfirmPassword);
+
+      const response = await signUpStaff(formData);
+      if (response?.error) {
+        setErrorMessage(response.error);
+        if (response.fieldErrors) setSignUpErrors(response.fieldErrors);
+        setLoading(false);
+      } else if (response?.success) {
+        setSuccessMessage(response.success);
+        setLoginEmail(signUpEmail.trim());
+        setSignUpPassword('');
+        setSignUpConfirmPassword('');
+        setSignUpErrors({});
+        setMode('login');
+        setLoading(false);
+      }
+    } catch (err) {
+      setErrorMessage(mapSupabaseAuthError(err, 'signup'));
       setLoading(false);
     }
   };
@@ -236,53 +326,91 @@ export default function LoginPage() {
         </div>
 
         {errorMessage && (
-          <div className="bg-red-50/90 backdrop-blur-sm border-l-4 border-red-500 text-red-700 p-4 rounded-xl mb-5 text-sm font-medium shadow-sm">
+          <div role="alert" className="bg-red-50/95 backdrop-blur-sm border-l-4 border-red-500 text-red-700 p-4 rounded-xl mb-5 text-sm font-semibold shadow-sm">
             {errorMessage}
           </div>
         )}
 
         {successMessage && (
-          <div className="bg-green-50/90 backdrop-blur-sm border-l-4 border-green-600 text-green-800 p-4 rounded-xl mb-5 text-sm font-medium shadow-sm">
+          <div role="status" className="bg-green-50/95 backdrop-blur-sm border-l-4 border-green-600 text-green-800 p-4 rounded-xl mb-5 text-sm font-semibold shadow-sm">
             {successMessage}
           </div>
         )}
 
         {mode === 'login' ? (
-          <form action={handleLogin} className="space-y-4">
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                <FeatherUserIcon className="h-5 w-5 text-gray-500" />
+          <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
+            <div>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                  <FeatherUserIcon className="h-5 w-5 text-gray-500" />
+                </div>
+                <input
+                  ref={loginEmailRef}
+                  id="login-email"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  value={loginEmail}
+                  onChange={(e) => {
+                    setLoginEmail(e.target.value);
+                    if (loginErrors.email) setLoginErrors((prev) => ({ ...prev, email: undefined }));
+                  }}
+                  aria-invalid={Boolean(loginErrors.email)}
+                  aria-describedby={loginErrors.email ? 'login-email-err' : undefined}
+                  className={`w-full pl-11 pr-4 py-3.5 border backdrop-blur-md rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:bg-white transition-all font-medium shadow-inner ${
+                    loginErrors.email
+                      ? 'border-red-500 bg-red-50/60 focus:ring-red-500'
+                      : 'border-white/60 bg-white/75 focus:ring-[#5138a1]'
+                  }`}
+                  placeholder="E-mel Rasmi"
+                />
               </div>
-              <input
-                type="email"
-                name="email"
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                className="w-full pl-11 pr-4 py-3.5 border border-white/60 bg-white/75 backdrop-blur-md rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] focus:bg-white transition-all font-medium shadow-inner"
-                placeholder="E-mel Rasmi"
-                required
-              />
+              {loginErrors.email && (
+                <p id="login-email-err" className="mt-1.5 pl-1 text-xs font-semibold text-red-600">
+                  {loginErrors.email}
+                </p>
+              )}
             </div>
 
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                <FeatherLockIcon className="h-5 w-5 text-gray-500" />
+            <div>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                  <FeatherLockIcon className="h-5 w-5 text-gray-500" />
+                </div>
+                <input
+                  ref={loginPasswordRef}
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
+                  value={loginPassword}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value);
+                    if (loginErrors.password) setLoginErrors((prev) => ({ ...prev, password: undefined }));
+                  }}
+                  aria-invalid={Boolean(loginErrors.password)}
+                  aria-describedby={loginErrors.password ? 'login-password-err' : undefined}
+                  className={`w-full pl-11 pr-12 py-3.5 border backdrop-blur-md rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:bg-white transition-all font-medium shadow-inner ${
+                    loginErrors.password
+                      ? 'border-red-500 bg-red-50/60 focus:ring-red-500'
+                      : 'border-white/60 bg-white/75 focus:ring-[#5138a1]'
+                  }`}
+                  placeholder="Kata Laluan"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Sembunyikan kata laluan' : 'Tunjuk kata laluan'}
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 z-10 cursor-pointer px-3.5 flex items-center text-gray-500 hover:text-gray-700"
+                >
+                  {showPassword ? <FeatherEyeIcon className="h-4 w-4" /> : <FeatherEyeOffIcon className="h-4 w-4" />}
+                </button>
               </div>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                className="w-full pl-11 pr-12 py-3.5 border border-white/60 bg-white/75 backdrop-blur-md rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] focus:bg-white transition-all font-medium shadow-inner"
-                placeholder="Kata Laluan"
-                required
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? 'Sembunyikan kata laluan' : 'Tunjuk kata laluan'}
-                onClick={() => setShowPassword((v) => !v)}
-                className="absolute inset-y-0 right-0 z-10 cursor-pointer px-3.5 flex items-center text-gray-500 hover:text-gray-700"
-              >
-                {showPassword ? <FeatherEyeIcon className="h-4 w-4" /> : <FeatherEyeOffIcon className="h-4 w-4" />}
-              </button>
+              {loginErrors.password && (
+                <p id="login-password-err" className="mt-1.5 pl-1 text-xs font-semibold text-red-600">
+                  {loginErrors.password}
+                </p>
+              )}
             </div>
 
             {/* Forgot Password Link — 1:1 with apps/mobile LoginScreen.tsx */}
@@ -299,8 +427,11 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-[#5138a1]/95 hover:bg-[#432b85] backdrop-blur-md text-white font-bold py-4 px-4 rounded-2xl transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.99] flex justify-center items-center gap-3 disabled:opacity-70 disabled:hover:translate-y-0 border border-white/20"
+              className="w-full bg-[#5138a1]/95 hover:bg-[#432b85] backdrop-blur-md text-white font-bold py-4 px-4 rounded-2xl transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.99] flex justify-center items-center gap-2.5 disabled:opacity-70 disabled:hover:translate-y-0 border border-white/20"
             >
+              {loading && (
+                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+              )}
               {loading ? 'Menyemak...' : 'Log Masuk'}
             </button>
 
@@ -311,6 +442,7 @@ export default function LoginPage() {
                   setMode('signup');
                   setErrorMessage(null);
                   setSuccessMessage(null);
+                  setLoginErrors({});
                 }}
                 className="text-sm font-medium text-gray-700 hover:text-[#5138a1]"
               >
@@ -319,85 +451,213 @@ export default function LoginPage() {
             </div>
           </form>
         ) : (
-          <form action={handleSignUp} className="space-y-3.5">
-            <input
-              type="text"
-              name="full_name"
-              placeholder="Nama Penuh"
-              required
-              className="w-full px-4 py-3 border border-white/60 bg-white/80 rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] font-medium"
-            />
-            <input
-              type="text"
-              name="jawatan"
-              placeholder="Jawatan (Cth: Pegawai Tadbir N9)"
-              required
-              className="w-full px-4 py-3 border border-white/60 bg-white/80 rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] font-medium"
-            />
-            <select
-              name="department_id"
-              required
-              defaultValue=""
-              className="w-full px-4 py-3 border border-white/60 bg-white/80 rounded-2xl text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#5138a1] font-medium"
-            >
-              <option value="" disabled>
-                Pilih Jabatan
-              </option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.department_code ? `${d.department_code} - ${d.name}` : d.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="email"
-              name="email"
-              placeholder="E-mel Rasmi"
-              required
-              className="w-full px-4 py-3 border border-white/60 bg-white/80 rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] font-medium"
-            />
-            <div className="relative">
+          <form onSubmit={handleSignUpSubmit} noValidate className="space-y-3.5">
+            <div>
               <input
-                type={showSignUpPassword ? 'text' : 'password'}
-                name="password"
-                placeholder="Kata Laluan (min. 6 aksara)"
-                minLength={6}
-                required
-                className="w-full pl-4 pr-11 py-3 border border-white/60 bg-white/80 rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] font-medium"
+                ref={signUpNameRef}
+                id="signup-fullname"
+                type="text"
+                name="full_name"
+                value={signUpFullName}
+                onChange={(e) => {
+                  setSignUpFullName(e.target.value);
+                  if (signUpErrors.full_name) setSignUpErrors((prev) => ({ ...prev, full_name: undefined }));
+                }}
+                placeholder="Nama Penuh *"
+                aria-invalid={Boolean(signUpErrors.full_name)}
+                aria-describedby={signUpErrors.full_name ? 'signup-fullname-err' : undefined}
+                className={`w-full px-4 py-3 border rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 font-medium ${
+                  signUpErrors.full_name
+                    ? 'border-red-500 bg-red-50/70 focus:ring-red-500'
+                    : 'border-white/60 bg-white/80 focus:ring-[#5138a1]'
+                }`}
               />
-              <button
-                type="button"
-                aria-label={showSignUpPassword ? 'Sembunyikan kata laluan' : 'Tunjuk kata laluan'}
-                onClick={() => setShowSignUpPassword((v) => !v)}
-                className="absolute inset-y-0 right-0 z-10 cursor-pointer px-3.5 flex items-center text-gray-500 hover:text-gray-700"
-              >
-                {showSignUpPassword ? <FeatherEyeIcon className="h-4 w-4" /> : <FeatherEyeOffIcon className="h-4 w-4" />}
-              </button>
+              {signUpErrors.full_name && (
+                <p id="signup-fullname-err" className="mt-1 pl-1 text-xs font-semibold text-red-600">
+                  {signUpErrors.full_name}
+                </p>
+              )}
             </div>
-            <div className="relative">
+
+            <div>
               <input
-                type={showSignUpConfirmPassword ? 'text' : 'password'}
-                name="confirm_password"
-                placeholder="Sahkan Kata Laluan"
-                minLength={6}
-                required
-                className="w-full pl-4 pr-11 py-3 border border-white/60 bg-white/80 rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#5138a1] font-medium"
+                ref={signUpJawatanRef}
+                id="signup-jawatan"
+                type="text"
+                name="jawatan"
+                value={signUpJawatan}
+                onChange={(e) => {
+                  setSignUpJawatan(e.target.value);
+                  if (signUpErrors.jawatan) setSignUpErrors((prev) => ({ ...prev, jawatan: undefined }));
+                }}
+                placeholder="Jawatan (Cth: Pegawai Tadbir N9) *"
+                aria-invalid={Boolean(signUpErrors.jawatan)}
+                aria-describedby={signUpErrors.jawatan ? 'signup-jawatan-err' : undefined}
+                className={`w-full px-4 py-3 border rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 font-medium ${
+                  signUpErrors.jawatan
+                    ? 'border-red-500 bg-red-50/70 focus:ring-red-500'
+                    : 'border-white/60 bg-white/80 focus:ring-[#5138a1]'
+                }`}
               />
-              <button
-                type="button"
-                aria-label={showSignUpConfirmPassword ? 'Sembunyikan sahkan kata laluan' : 'Tunjuk sahkan kata laluan'}
-                onClick={() => setShowSignUpConfirmPassword((v) => !v)}
-                className="absolute inset-y-0 right-0 z-10 cursor-pointer px-3.5 flex items-center text-gray-500 hover:text-gray-700"
+              {signUpErrors.jawatan && (
+                <p id="signup-jawatan-err" className="mt-1 pl-1 text-xs font-semibold text-red-600">
+                  {signUpErrors.jawatan}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <select
+                ref={signUpDeptRef}
+                id="signup-dept"
+                name="department_id"
+                value={signUpDeptId}
+                onChange={(e) => {
+                  setSignUpDeptId(e.target.value);
+                  if (signUpErrors.department_id) setSignUpErrors((prev) => ({ ...prev, department_id: undefined }));
+                }}
+                aria-invalid={Boolean(signUpErrors.department_id)}
+                aria-describedby={signUpErrors.department_id ? 'signup-dept-err' : undefined}
+                className={`w-full px-4 py-3 border rounded-2xl text-gray-900 focus:outline-none focus:ring-2 font-medium ${
+                  signUpErrors.department_id
+                    ? 'border-red-500 bg-red-50/70 focus:ring-red-500'
+                    : 'border-white/60 bg-white/80 focus:ring-[#5138a1]'
+                }`}
               >
-                {showSignUpConfirmPassword ? <FeatherEyeIcon className="h-4 w-4" /> : <FeatherEyeOffIcon className="h-4 w-4" />}
-              </button>
+                <option value="" disabled>
+                  Pilih Jabatan *
+                </option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.department_code ? `${d.department_code} - ${d.name}` : d.name}
+                  </option>
+                ))}
+              </select>
+              {signUpErrors.department_id && (
+                <p id="signup-dept-err" className="mt-1 pl-1 text-xs font-semibold text-red-600">
+                  {signUpErrors.department_id}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <input
+                ref={signUpEmailRef}
+                id="signup-email"
+                type="email"
+                name="email"
+                autoComplete="email"
+                value={signUpEmail}
+                onChange={(e) => {
+                  setSignUpEmail(e.target.value);
+                  if (signUpErrors.email) setSignUpErrors((prev) => ({ ...prev, email: undefined }));
+                }}
+                placeholder="E-mel Rasmi *"
+                aria-invalid={Boolean(signUpErrors.email)}
+                aria-describedby={signUpErrors.email ? 'signup-email-err' : undefined}
+                className={`w-full px-4 py-3 border rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 font-medium ${
+                  signUpErrors.email
+                    ? 'border-red-500 bg-red-50/70 focus:ring-red-500'
+                    : 'border-white/60 bg-white/80 focus:ring-[#5138a1]'
+                }`}
+              />
+              {signUpErrors.email && (
+                <p id="signup-email-err" className="mt-1 pl-1 text-xs font-semibold text-red-600">
+                  {signUpErrors.email}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="relative">
+                <input
+                  ref={signUpPasswordRef}
+                  id="signup-password"
+                  type={showSignUpPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="new-password"
+                  value={signUpPassword}
+                  onChange={(e) => {
+                    setSignUpPassword(e.target.value);
+                    if (signUpErrors.password) setSignUpErrors((prev) => ({ ...prev, password: undefined }));
+                  }}
+                  placeholder={`Kata Laluan (min. ${MIN_PASSWORD_LENGTH} aksara) *`}
+                  aria-invalid={Boolean(signUpErrors.password)}
+                  aria-describedby={signUpErrors.password ? 'signup-password-err' : 'signup-password-hint'}
+                  className={`w-full pl-4 pr-11 py-3 border rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 font-medium ${
+                    signUpErrors.password
+                      ? 'border-red-500 bg-red-50/70 focus:ring-red-500'
+                      : 'border-white/60 bg-white/80 focus:ring-[#5138a1]'
+                  }`}
+                />
+                <button
+                  type="button"
+                  aria-label={showSignUpPassword ? 'Sembunyikan kata laluan' : 'Tunjuk kata laluan'}
+                  onClick={() => setShowSignUpPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 z-10 cursor-pointer px-3.5 flex items-center text-gray-500 hover:text-gray-700"
+                >
+                  {showSignUpPassword ? <FeatherEyeIcon className="h-4 w-4" /> : <FeatherEyeOffIcon className="h-4 w-4" />}
+                </button>
+              </div>
+              {signUpErrors.password ? (
+                <p id="signup-password-err" className="mt-1 pl-1 text-xs font-semibold text-red-600">
+                  {signUpErrors.password}
+                </p>
+              ) : (
+                <p id="signup-password-hint" className="mt-1 pl-1 text-[11px] text-gray-600">
+                  Syarat: sekurang-kurangnya {MIN_PASSWORD_LENGTH} aksara (digalakkan gabungan huruf &amp; nombor).
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="relative">
+                <input
+                  ref={signUpConfirmRef}
+                  id="signup-confirm-password"
+                  type={showSignUpConfirmPassword ? 'text' : 'password'}
+                  name="confirm_password"
+                  autoComplete="new-password"
+                  value={signUpConfirmPassword}
+                  onChange={(e) => {
+                    setSignUpConfirmPassword(e.target.value);
+                    if (signUpErrors.confirm_password) {
+                      setSignUpErrors((prev) => ({ ...prev, confirm_password: undefined }));
+                    }
+                  }}
+                  placeholder="Sahkan Kata Laluan *"
+                  aria-invalid={Boolean(signUpErrors.confirm_password)}
+                  aria-describedby={signUpErrors.confirm_password ? 'signup-confirm-err' : undefined}
+                  className={`w-full pl-4 pr-11 py-3 border rounded-2xl text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 font-medium ${
+                    signUpErrors.confirm_password
+                      ? 'border-red-500 bg-red-50/70 focus:ring-red-500'
+                      : 'border-white/60 bg-white/80 focus:ring-[#5138a1]'
+                  }`}
+                />
+                <button
+                  type="button"
+                  aria-label={showSignUpConfirmPassword ? 'Sembunyikan sahkan kata laluan' : 'Tunjuk sahkan kata laluan'}
+                  onClick={() => setShowSignUpConfirmPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 z-10 cursor-pointer px-3.5 flex items-center text-gray-500 hover:text-gray-700"
+                >
+                  {showSignUpConfirmPassword ? <FeatherEyeIcon className="h-4 w-4" /> : <FeatherEyeOffIcon className="h-4 w-4" />}
+                </button>
+              </div>
+              {signUpErrors.confirm_password && (
+                <p id="signup-confirm-err" className="mt-1 pl-1 text-xs font-semibold text-red-600">
+                  {signUpErrors.confirm_password}
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-[#5138a1]/95 hover:bg-[#432b85] text-white font-bold py-3.5 px-4 rounded-2xl transition-all shadow-lg active:scale-[0.99] disabled:opacity-70 mt-2"
+              className="w-full bg-[#5138a1]/95 hover:bg-[#432b85] text-white font-bold py-3.5 px-4 rounded-2xl transition-all shadow-lg active:scale-[0.99] flex justify-center items-center gap-2.5 disabled:opacity-70 mt-2"
             >
+              {loading && (
+                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+              )}
               {loading ? 'Mendaftar...' : 'Daftar Sekarang'}
             </button>
 
@@ -408,6 +668,7 @@ export default function LoginPage() {
                   setMode('login');
                   setErrorMessage(null);
                   setSuccessMessage(null);
+                  setSignUpErrors({});
                 }}
                 className="text-sm font-medium text-gray-700 hover:text-[#5138a1]"
               >

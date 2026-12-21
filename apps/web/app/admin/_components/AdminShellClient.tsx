@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { createClient } from '../../../lib/supabase/client';
@@ -187,6 +187,9 @@ export default function AdminShellClient({
   const [analyticsView, setAnalyticsView] = useState<'NATIVE' | 'METABASE'>('NATIVE');
   const [metabaseConfigured, setMetabaseConfigured] = useState<boolean>(false);
   const [metabaseOnline, setMetabaseOnline] = useState<boolean>(false);
+  const [metabaseEmbedUrl, setMetabaseEmbedUrl] = useState<string | null>(null);
+  const [metabaseExpiresAt, setMetabaseExpiresAt] = useState<number | null>(null);
+  const metabaseProbedRef = useRef<boolean>(false);
   const [stats, setStats] = useState<AdminStats>(initialStats);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -244,7 +247,7 @@ export default function AdminShellClient({
     const items = itemsRes.data ?? [];
     const users = usersRes.data ?? [];
 
-    setStats({
+    const nextStats: AdminStats = {
       totalItems: items.length,
       lowStockItems: items.filter(
         (i) => i.is_active !== false && i.current_stock > 0 && i.current_stock <= i.minimum_stock
@@ -254,7 +257,20 @@ export default function AdminShellClient({
       totalOfficers: users.filter((u) => (u.role || '').toLowerCase() === 'officer').length,
       pendingRequests: pendingRes.count ?? 0,
       missingBpsi: missingBpsiRes.error ? 0 : (missingBpsiRes.count ?? 0),
-    });
+    };
+
+    // Avoid unnecessary parent re-renders when counts have not changed
+    setStats((prev) =>
+      prev.totalItems === nextStats.totalItems &&
+      prev.lowStockItems === nextStats.lowStockItems &&
+      prev.outOfStockItems === nextStats.outOfStockItems &&
+      prev.totalUsers === nextStats.totalUsers &&
+      prev.totalOfficers === nextStats.totalOfficers &&
+      prev.pendingRequests === nextStats.pendingRequests &&
+      prev.missingBpsi === nextStats.missingBpsi
+        ? prev
+        : nextStats
+    );
   }, []);
 
   // Live Supabase Realtime subscription + window/tab focus sync
@@ -288,19 +304,27 @@ export default function AdminShellClient({
     };
   }, [loadSummary]);
 
-  // Check whether Metabase Static Embedding is configured and reachable on this server
-  // Runs asynchronously so Recharts (Analitik Asas) renders immediately without waiting
+  // Check once on mount whether Metabase Static Embedding is configured and reachable.
+  // Runs asynchronously so Recharts (Analitik Asas) renders immediately without waiting.
   useEffect(() => {
+    if (metabaseProbedRef.current) return;
+    metabaseProbedRef.current = true;
     let active = true;
     fetch('/api/metabase/embed', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { configured: false, online: false }))
-      .then((d: { configured?: boolean; online?: boolean }) => {
+      .then((d: { configured?: boolean; online?: boolean; embedUrl?: string; expiresAt?: number }) => {
         if (!active) return;
         const isConfigured = Boolean(d?.configured);
-        const isOnline = isConfigured && Boolean(d?.online);
+        const isOnline = isConfigured && Boolean(d?.online) && Boolean(d?.embedUrl);
         setMetabaseConfigured(isConfigured);
         setMetabaseOnline(isOnline);
-        setAnalyticsView(isOnline ? 'METABASE' : 'NATIVE');
+        if (isOnline && d.embedUrl) {
+          setMetabaseEmbedUrl(d.embedUrl);
+          setMetabaseExpiresAt(d.expiresAt ?? null);
+          setAnalyticsView('METABASE');
+        } else {
+          setAnalyticsView('NATIVE');
+        }
       })
       .catch(() => {
         // Stay cleanly on Analitik Asas
@@ -312,6 +336,11 @@ export default function AdminShellClient({
     return () => {
       active = false;
     };
+  }, []);
+
+  const handleMetabaseFallback = useCallback(() => {
+    setMetabaseOnline(false);
+    setAnalyticsView('NATIVE');
   }, []);
 
   const handleLogout = async () => {
@@ -735,16 +764,35 @@ export default function AdminShellClient({
                       </div>
                     </div>
 
-                    {analyticsView === 'METABASE' && metabaseOnline ? (
-                      <MetabaseEmbed
-                        onFallbackToNative={() => {
-                          setMetabaseOnline(false);
-                          setAnalyticsView('NATIVE');
-                        }}
-                      />
-                    ) : (
-                      <AdminAnalyticsDashboard />
-                    )}
+                    {/* Keep MetabaseEmbed mounted once online; switch with sizing-safe off-screen CSS instead of unmounting or display:none */}
+                    <div className="relative overflow-hidden">
+                      <div
+                        className={
+                          analyticsView === 'NATIVE' || !metabaseOnline
+                            ? 'relative z-10 opacity-100'
+                            : 'pointer-events-none absolute inset-0 -z-10 h-[860px] overflow-hidden opacity-0'
+                        }
+                        aria-hidden={analyticsView === 'METABASE' && metabaseOnline}
+                      >
+                        <AdminAnalyticsDashboard />
+                      </div>
+                      {metabaseOnline && (
+                        <div
+                          className={
+                            analyticsView === 'METABASE'
+                              ? 'relative z-10 opacity-100'
+                              : 'pointer-events-none absolute inset-0 -z-10 h-[860px] overflow-hidden opacity-0'
+                          }
+                          aria-hidden={analyticsView !== 'METABASE'}
+                        >
+                          <MetabaseEmbed
+                            initialEmbedUrl={metabaseEmbedUrl}
+                            initialExpiresAt={metabaseExpiresAt}
+                            onFallbackToNative={handleMetabaseFallback}
+                          />
+                        </div>
+                      )}
+                    </div>
                   </section>
                 );
               })()}
