@@ -34,6 +34,7 @@ export type CatalogItem = {
   name: string;
   unit: string | null;
   current_stock: number;
+  image_url?: string | null;
   category_id?: number | null;
   subcategory_id?: number | null;
   search_keywords?: string | null;

@@ -6,6 +6,8 @@ import { createClient } from '../../lib/supabase/client';
 import { triggerNotificationEmail } from '../../lib/triggerNotificationEmail';
 import { useStaff } from './_components/StaffProvider';
 import Icon from './_components/Icon';
+import ItemThumbnail from './_components/ItemThumbnail';
+import ItemImagePreviewModal from './_components/ItemImagePreviewModal';
 import {
   AVATARS,
   FALLBACK_DEPARTMENTS,
@@ -44,6 +46,7 @@ export default function StaffHomePage() {
 
   const [requests, setRequests] = useState<StaffRequest[]>([]);
   const [hotItems, setHotItems] = useState<CatalogItem[]>([]);
+  const [previewItem, setPreviewItem] = useState<CatalogItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -109,7 +112,7 @@ export default function StaffHomePage() {
       if (topIds.length > 0) {
         const { data } = await supabase
           .from('items')
-          .select('id, item_code, name, current_stock, unit')
+          .select('id, item_code, name, current_stock, unit, image_url')
           .eq('is_active', true)
           .in('id', topIds);
         fetchedHot = ((data as CatalogItem[]) ?? []).sort(
@@ -119,7 +122,7 @@ export default function StaffHomePage() {
       if (fetchedHot.length === 0) {
         const { data } = await supabase
           .from('items')
-          .select('id, item_code, name, current_stock, unit')
+          .select('id, item_code, name, current_stock, unit, image_url')
           .eq('is_active', true)
           .order('name', { ascending: true })
           .limit(8);
@@ -349,33 +352,27 @@ export default function StaffHomePage() {
           <h2 className="text-[18px] font-extrabold text-[#1f2937]">Barangan Sering Dipohon</h2>
         </div>
 
-        <div className="flex gap-3 overflow-x-auto px-5 pb-2">
+        <div className="staf-scroll-hidden flex gap-3 overflow-x-auto px-5 pb-2">
           {hotItems.map((item) => {
             const outOfStock = (item.current_stock ?? 0) <= 0;
             return (
               <div
                 key={item.id}
-                className={`flex w-[156px] shrink-0 flex-col justify-between rounded-[20px] p-4 shadow-[0_4px_8px_rgba(0,0,0,0.05)] transition-all duration-150 ${
+                className={`flex w-[160px] shrink-0 flex-col justify-between rounded-[20px] p-3.5 shadow-[0_4px_8px_rgba(0,0,0,0.05)] transition-all duration-150 ${
                   outOfStock
                     ? 'border border-[#e5e7eb] bg-[#f9fafb] opacity-80'
                     : 'bg-white hover:-translate-y-0.5 hover:shadow-md'
                 }`}
               >
                 <div>
-                  <div className="mb-2.5 flex items-center justify-between gap-1">
-                    <span
-                      className={`flex h-9 w-9 items-center justify-center rounded-full ${
-                        outOfStock ? 'bg-[#f3f4f6] text-[#9ca3af]' : 'bg-[#fef2f2] text-[#ef4444]'
-                      }`}
-                    >
-                      <Icon name={outOfStock ? 'slash' : 'trendingUp'} className="h-[18px] w-[18px]" />
-                    </span>
-                    {outOfStock && (
-                      <span className="rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-1.5 py-0.5 text-[10px] font-extrabold text-[#dc2626]">
-                        Habis Stok
-                      </span>
-                    )}
-                  </div>
+                  <ItemThumbnail
+                    imageUrl={item.image_url}
+                    itemName={item.name}
+                    variant="card"
+                    outOfStock={outOfStock}
+                    showTrendingBadge
+                    onPress={() => setPreviewItem(item)}
+                  />
 
                   <p
                     className={`line-clamp-2 h-10 text-[14px] font-bold leading-snug ${
@@ -385,7 +382,7 @@ export default function StaffHomePage() {
                     {item.name}
                   </p>
                   <p
-                    className={`mt-2 mb-3 text-[12px] ${
+                    className={`mt-1.5 mb-3 text-[12px] ${
                       outOfStock ? 'font-bold text-[#dc2626]' : 'text-[#6b7280]'
                     }`}
                   >
@@ -681,6 +678,12 @@ export default function StaffHomePage() {
       </div>
 
       {/* AVATAR PICKER MODAL — 1:1 mirror of HomeScreen.tsx */}
+      <ItemImagePreviewModal
+        item={previewItem}
+        onClose={() => setPreviewItem(null)}
+        onRequest={(it) => openQuantityModal(it)}
+      />
+
       {showAvatarModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"

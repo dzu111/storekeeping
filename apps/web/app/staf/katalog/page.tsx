@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
 import { useStaff } from '../_components/StaffProvider';
 import Icon from '../_components/Icon';
+import ItemThumbnail from '../_components/ItemThumbnail';
+import ItemImagePreviewModal from '../_components/ItemImagePreviewModal';
 import type { CatalogItem, SubcategoryOpt } from '../_lib/staff';
 
 // Module-level cache (mirrors apps/mobile CatalogScreen.tsx) for instant Utama <-> Katalog switching
@@ -17,6 +19,7 @@ export default function StaffCatalogPage() {
   const [allSubcategories, setAllSubcategories] = useState<SubcategoryOpt[]>(cachedWebSubcategories ?? []);
   const [activeSubcategory, setActiveSubcategory] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [previewItem, setPreviewItem] = useState<CatalogItem | null>(null);
   const [isLoading, setIsLoading] = useState(!cachedWebCatalogItems);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -38,7 +41,7 @@ export default function StaffCatalogPage() {
         : supabase.from('subcategories').select('id, category_id, name').order('sort_order', { ascending: true }),
       supabase
         .from('items')
-        .select('id, item_code, name, current_stock, category_id, subcategory_id, unit, search_keywords')
+        .select('id, item_code, name, current_stock, category_id, subcategory_id, unit, search_keywords, image_url')
         .eq('is_active', true)
         .order('name', { ascending: true }),
     ]);
@@ -126,7 +129,7 @@ export default function StaffCatalogPage() {
       {/* SUBCATEGORY PILLS — 1:1 mirror of CatalogScreen.tsx */}
       {displaySubcategories.length > 0 && (
         <div className="pb-2.5">
-          <div className="flex gap-2 overflow-x-auto px-5">
+          <div className="staf-scroll-hidden flex gap-2 overflow-x-auto px-5">
             <button
               type="button"
               onClick={() => setActiveSubcategory(null)}
@@ -170,14 +173,22 @@ export default function StaffCatalogPage() {
             return (
               <div
                 key={item.id}
-                className={`flex items-stretch rounded-[16px] p-4 shadow-[0_4px_6px_rgba(0,0,0,0.05)] transition-all duration-150 ${
+                className={`flex items-center gap-3 rounded-[16px] p-3.5 shadow-[0_4px_6px_rgba(0,0,0,0.05)] transition-all duration-150 ${
                   outOfStock
                     ? 'border border-[#e5e7eb] bg-[#f9fafb] opacity-80'
                     : 'bg-white hover:-translate-y-0.5 hover:shadow-md'
                 }`}
               >
-                <div className="flex min-w-0 flex-1 flex-col justify-center pr-3">
-                  <div className="flex flex-wrap items-center gap-2">
+                <ItemThumbnail
+                  imageUrl={item.image_url}
+                  itemName={item.name}
+                  variant="list"
+                  outOfStock={outOfStock}
+                  onPress={() => setPreviewItem(item)}
+                />
+
+                <div className="flex min-w-0 flex-1 flex-col justify-center">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[12px] font-semibold text-[#9ca3af]">{item.item_code}</span>
                     {outOfStock && (
                       <span className="rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2 py-0.5 text-[11px] font-extrabold text-[#dc2626]">
@@ -186,14 +197,14 @@ export default function StaffCatalogPage() {
                     )}
                   </div>
                   <p
-                    className={`mt-1 text-[16px] font-bold leading-snug ${
+                    className={`mt-0.5 line-clamp-2 text-[15px] font-bold leading-snug ${
                       outOfStock ? 'text-[#6b7280]' : 'text-[#1f2937]'
                     }`}
                   >
                     {item.name}
                   </p>
                   <p
-                    className={`mt-1.5 text-[14px] font-bold ${
+                    className={`mt-1 text-[13px] font-bold ${
                       outOfStock ? 'text-[#ef4444]' : 'text-[#5138a1]'
                     }`}
                   >
@@ -205,7 +216,7 @@ export default function StaffCatalogPage() {
                   type="button"
                   disabled={outOfStock}
                   onClick={() => openQuantityModal(item)}
-                  className={`flex shrink-0 items-center justify-center rounded-[12px] px-4 text-[14px] font-bold transition-all duration-150 ${
+                  className={`flex shrink-0 self-center items-center justify-center rounded-[12px] px-3.5 py-2.5 text-[13px] font-bold transition-all duration-150 ${
                     outOfStock
                       ? 'cursor-not-allowed bg-[#e5e7eb] text-[#9ca3af]'
                       : 'bg-[#5138a1] text-white hover:bg-[#432b85] active:scale-[0.97]'
@@ -218,6 +229,12 @@ export default function StaffCatalogPage() {
           })}
         </div>
       )}
+
+      <ItemImagePreviewModal
+        item={previewItem}
+        onClose={() => setPreviewItem(null)}
+        onRequest={(it) => openQuantityModal(it)}
+      />
     </div>
   );
 }

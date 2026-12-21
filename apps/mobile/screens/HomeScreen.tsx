@@ -17,6 +17,8 @@ import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 import { triggerMobileNotificationEmail } from '../lib/triggerNotificationEmail';
 import { DEPARTMENTS } from './SignUpScreen';
+import ItemThumbnail from '../components/ItemThumbnail';
+import ItemImagePreviewModal from '../components/ItemImagePreviewModal';
 
 const AVATARS = [
   { id: 'default', color: '#f3f4f6', icon: 'user', iconColor: '#9ca3af' },
@@ -47,6 +49,7 @@ export default function HomeScreen({
 }: any) {
   const [requests, setRequests] = useState<any[]>([]);
   const [hotItems, setHotItems] = useState<any[]>([]);
+  const [previewItem, setPreviewItem] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
@@ -123,7 +126,7 @@ export default function HomeScreen({
       if (topIds.length > 0) {
         const { data } = await supabase
           .from('items')
-          .select('id, item_code, name, current_stock, unit')
+          .select('id, item_code, name, current_stock, unit, image_url')
           .eq('is_active', true)
           .in('id', topIds);
         fetchedHot = (data ?? []).sort((a: any, b: any) => topIds.indexOf(a.id) - topIds.indexOf(b.id));
@@ -131,7 +134,7 @@ export default function HomeScreen({
       if (fetchedHot.length === 0) {
         const { data } = await supabase
           .from('items')
-          .select('id, item_code, name, current_stock, unit')
+          .select('id, item_code, name, current_stock, unit, image_url')
           .eq('is_active', true)
           .order('name', { ascending: true })
           .limit(8);
@@ -340,16 +343,14 @@ export default function HomeScreen({
     const outOfStock = (item.current_stock ?? 0) <= 0;
     return (
       <View key={item.id} style={[styles.hotCard, outOfStock && styles.hotCardOutOfStock]}>
-        <View style={styles.hotCardTopRow}>
-          <View style={[styles.hotIconBg, outOfStock && styles.hotIconBgOut]}>
-            <Feather name={outOfStock ? 'slash' : 'trending-up'} size={18} color={outOfStock ? '#9ca3af' : '#ef4444'} />
-          </View>
-          {outOfStock && (
-            <View style={styles.outOfStockBadge}>
-              <Text style={styles.outOfStockBadgeText}>Habis Stok</Text>
-            </View>
-          )}
-        </View>
+        <ItemThumbnail
+          imageUrl={item.image_url}
+          itemName={item.name}
+          variant="card"
+          outOfStock={outOfStock}
+          showTrendingBadge
+          onPress={() => setPreviewItem(item)}
+        />
         <Text style={[styles.hotName, outOfStock && styles.hotNameOut]} numberOfLines={2}>
           {item.name}
         </Text>
@@ -601,6 +602,13 @@ export default function HomeScreen({
         </TouchableOpacity>
       </View>
 
+      {/* Item Image Lightbox Modal */}
+      <ItemImagePreviewModal
+        item={previewItem}
+        onClose={() => setPreviewItem(null)}
+        onRequest={(it) => openQuantityModal(it)}
+      />
+
       {/* Avatar Modal */}
       <Modal visible={showAvatarModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
@@ -754,16 +762,11 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 18, fontWeight: '800', color: '#1f2937' },
   refreshBtn: { padding: 8, backgroundColor: '#e0e7ff', borderRadius: 8 },
   hotScroll: { paddingHorizontal: 20, gap: 12 },
-  hotCard: { width: 152, backgroundColor: '#fff', padding: 16, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 3 },
+  hotCard: { width: 160, backgroundColor: '#fff', padding: 14, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 3 },
   hotCardOutOfStock: { opacity: 0.78, backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb' },
-  hotCardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  hotIconBg: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#fef2f2', justifyContent: 'center', alignItems: 'center' },
-  hotIconBgOut: { backgroundColor: '#f3f4f6' },
-  outOfStockBadge: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
-  outOfStockBadgeText: { fontSize: 10, fontWeight: '800', color: '#dc2626' },
-  hotName: { fontSize: 14, fontWeight: '700', color: '#1f2937', height: 40 },
+  hotName: { fontSize: 14, fontWeight: '700', color: '#1f2937', height: 40, lineHeight: 19 },
   hotNameOut: { color: '#6b7280' },
-  hotStock: { fontSize: 12, color: '#6b7280', marginTop: 8, marginBottom: 12 },
+  hotStock: { fontSize: 12, color: '#6b7280', marginTop: 6, marginBottom: 12 },
   hotStockOut: { color: '#dc2626', fontWeight: '700' },
   hotAddBtn: { backgroundColor: '#5138a1', paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
   hotAddBtnDisabled: { backgroundColor: '#e5e7eb' },

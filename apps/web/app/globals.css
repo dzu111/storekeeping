@@ -76,3 +76,18 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+.staf-scroll-hidden {
+  scrollbar-width: none;
+}
+
+@supports not (scrollbar-width: none) {
+  .staf-scroll-hidden::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+dialog.staf-preview-dialog::backdrop {
+  background-color: rgba(17, 24, 39, 0.55);
+  backdrop-filter: blur(2px);
+}

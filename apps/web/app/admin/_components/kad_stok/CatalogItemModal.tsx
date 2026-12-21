@@ -1,13 +1,87 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createClient } from '../../../../lib/supabase/client';
+import {
+  ITEM_IMAGES_STORAGE_BUCKET,
+  extractItemImagesStoragePath,
+  isPlaceholderItemImage,
+  resolveItemImageUrl,
+} from '../../../../lib/itemImages';
 import { invalidateStockSummariesCache } from '../../_hooks/useStockSummaries';
 import {
   getCachedCabinets,
   getCachedCategories,
   getCachedSubcategories,
 } from '../../_lib/adminLookupCache';
+
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i;
+
+/**
+ * Downscales an image client-side via <canvas> (max 600px width, ~0.82 quality)
+ * with zero external dependencies. Falls back to the original File if canvas
+ * processing is unavailable.
+ */
+async function downscaleImageForUpload(
+  file: File
+): Promise<{ blob: Blob; ext: string; contentType: string }> {
+  const fallbackExt =
+    file.type === 'image/png'
+      ? 'png'
+      : file.type === 'image/webp'
+      ? 'webp'
+      : 'jpg';
+  const fallbackType = ALLOWED_IMAGE_TYPES.has(file.type) ? file.type : 'image/jpeg';
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Gagal membaca fail gambar.'));
+        el.src = objectUrl;
+      });
+
+      const maxDim = 600;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+      const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return { blob: file, ext: fallbackExt, contentType: fallbackType };
+      }
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      // Prefer WebP for compact uploads; fallback to JPEG
+      const webpBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/webp', 0.82)
+      );
+      if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0 && webpBlob.size <= MAX_IMAGE_BYTES) {
+        return { blob: webpBlob, ext: 'webp', contentType: 'image/webp' };
+      }
+
+      const jpegBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.82)
+      );
+      if (jpegBlob && jpegBlob.size > 0 && jpegBlob.size <= MAX_IMAGE_BYTES) {
+        return { blob: jpegBlob, ext: 'jpg', contentType: 'image/jpeg' };
+      }
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    // Fallback cleanly to original file
+  }
+
+  return { blob: file, ext: fallbackExt, contentType: fallbackType };
+}
 
 export type CatalogItemModalProps = {
   /** Pass null to create a new item, or an item ID to edit an existing item. */
@@ -25,6 +99,14 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
   const [categories, setCategories] = useState<any[]>([]);
   const [subcategories, setSubcategories] = useState<any[]>([]);
   const [cabinets, setCabinets] = useState<any[]>([]);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [originalImageUrl, setOriginalImageUrl] = useState<string | null>(null);
+  const [currentImageUrl, setCurrentImageUrl] = useState<string | null>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
+  const [imageError, setImageError] = useState('');
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   const [form, setForm] = useState({
     item_code: '',
@@ -53,7 +135,7 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
           ? supabase
               .from('items')
               .select(
-                'id, item_code, name, category_id, subcategory_id, cabinet_id, unit, unit_price, minimum_stock, current_stock, search_keywords, is_active'
+                'id, item_code, name, category_id, subcategory_id, cabinet_id, unit, unit_price, minimum_stock, current_stock, search_keywords, is_active, image_url'
               )
               .eq('id', itemId)
               .maybeSingle()
@@ -67,6 +149,9 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
 
       if (isEdit && itemRes.data) {
         const it = itemRes.data as any;
+        setOriginalImageUrl(it.image_url ?? null);
+        setCurrentImageUrl(it.image_url ?? null);
+        setPreviewFailed(false);
         setForm({
           item_code: it.item_code ?? '',
           name: it.name ?? '',
@@ -93,11 +178,99 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
     };
   }, [isEdit, itemId]);
 
+  useEffect(() => {
+    return () => {
+      if (pendingPreviewUrl) {
+        URL.revokeObjectURL(pendingPreviewUrl);
+      }
+    };
+  }, [pendingPreviewUrl]);
+
+  const handleSelectImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setImageError('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validMime = ALLOWED_IMAGE_TYPES.has(file.type);
+    const validExt = ALLOWED_IMAGE_EXT_RE.test(file.name);
+    if (!validMime && !validExt) {
+      setImageError('Format gambar tidak disokong. Sila pilih fail JPG, PNG atau WEBP sahaja.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      setImageError('Saiz gambar melebihi had maksimum 2 MB. Sila pilih gambar yang lebih kecil.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    if (pendingPreviewUrl) {
+      URL.revokeObjectURL(pendingPreviewUrl);
+    }
+    setPendingFile(file);
+    setPendingPreviewUrl(URL.createObjectURL(file));
+    setPreviewFailed(false);
+  };
+
+  const handleRemoveImage = () => {
+    setImageError('');
+    if (pendingPreviewUrl) {
+      URL.revokeObjectURL(pendingPreviewUrl);
+    }
+    setPendingFile(null);
+    setPendingPreviewUrl(null);
+    setCurrentImageUrl(null);
+    setPreviewFailed(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const uploadItemImage = async (
+    supabase: ReturnType<typeof createClient>,
+    targetItemId: number | string,
+    file: File
+  ): Promise<string> => {
+    const { blob, ext, contentType } = await downscaleImageForUpload(file);
+    const objectPath = `${targetItemId}-${Date.now()}.${ext}`;
+    const { error: uploadErr } = await supabase.storage
+      .from(ITEM_IMAGES_STORAGE_BUCKET)
+      .upload(objectPath, blob, {
+        contentType,
+        upsert: false,
+      });
+
+    if (uploadErr) {
+      throw new Error(`Gagal memuat naik gambar: ${uploadErr.message}`);
+    }
+
+    const { data: pubData } = supabase.storage
+      .from(ITEM_IMAGES_STORAGE_BUCKET)
+      .getPublicUrl(objectPath);
+
+    return pubData.publicUrl;
+  };
+
+  const cleanupOldStorageImage = async (
+    supabase: ReturnType<typeof createClient>,
+    oldUrl: string | null,
+    nextUrl: string | null
+  ) => {
+    if (!oldUrl || oldUrl === nextUrl) return;
+    const oldStoragePath = extractItemImagesStoragePath(oldUrl);
+    if (!oldStoragePath) return; // Never touch static /images/items/... paths
+    try {
+      await supabase.storage.from(ITEM_IMAGES_STORAGE_BUCKET).remove([oldStoragePath]);
+    } catch {
+      // Best-effort cleanup only; never fail item save
+    }
+  };
+
   const filteredSubs = subcategories.filter((s) => String(s.category_id) === form.category_id);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setImageError('');
 
     if (!form.item_code.trim() || !form.name.trim()) {
       setError('Kod stok dan nama item wajib diisi.');
@@ -124,13 +297,31 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
     };
 
     if (isEdit) {
-      const { error: updErr } = await supabase.from('items').update(payload).eq('id', itemId);
-      setSubmitting(false);
+      let nextImageUrl: string | null = currentImageUrl;
+      if (pendingFile) {
+        try {
+          nextImageUrl = await uploadItemImage(supabase, itemId, pendingFile);
+        } catch (upErr: unknown) {
+          setSubmitting(false);
+          setImageError(upErr instanceof Error ? upErr.message : 'Gagal memuat naik gambar item.');
+          return;
+        }
+      }
+
+      const { error: updErr } = await supabase
+        .from('items')
+        .update({ ...payload, image_url: nextImageUrl })
+        .eq('id', itemId);
+
       if (updErr) {
+        setSubmitting(false);
         setError(updErr.message);
         return;
       }
+
+      await cleanupOldStorageImage(supabase, originalImageUrl, nextImageUrl);
       invalidateStockSummariesCache();
+      setSubmitting(false);
       onSaved(`Maklumat item "${payload.item_code}" berjaya dikemaskini.`);
       return;
     }
@@ -145,6 +336,22 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
       setSubmitting(false);
       setError(insErr?.message || 'Gagal mendaftar item baharu.');
       return;
+    }
+
+    if (pendingFile) {
+      try {
+        const uploadedUrl = await uploadItemImage(supabase, createdItem.id, pendingFile);
+        await supabase.from('items').update({ image_url: uploadedUrl }).eq('id', createdItem.id);
+      } catch (upErr: unknown) {
+        setSubmitting(false);
+        invalidateStockSummariesCache();
+        setError(
+          `Item didaftarkan tetapi gambar gagal dimuat naik: ${
+            upErr instanceof Error ? upErr.message : 'Ralat muat naik'
+          }`
+        );
+        return;
+      }
     }
 
     if (initialQty > 0) {
@@ -345,6 +552,71 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
                   placeholder="Cth: kertas a4 putih 80gsm"
                   className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
                 />
+              </div>
+
+              {/* Compact optional Item Image uploader */}
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-bold text-[#5138a1]">
+                  Gambar Item (Pilihan)
+                </label>
+                <div className="flex items-center gap-3 rounded-xl border border-[#e9d5ff] bg-[#faf8ff] p-3">
+                  <div className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#ede9fe] bg-[#f6f4fb] p-1">
+                    {(pendingPreviewUrl || (currentImageUrl && !previewFailed)) ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={pendingPreviewUrl || resolveItemImageUrl(currentImageUrl, false) || ''}
+                        alt={form.name || 'Pratonton gambar item'}
+                        onError={() => setPreviewFailed(true)}
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[11px] font-semibold text-[#9ca3af]">Tiada</span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                        onChange={handleSelectImageFile}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="rounded-lg border border-[#d8b4fe] bg-white px-3 py-1.5 text-xs font-bold text-[#5138a1] transition hover:bg-[#f5f3ff]"
+                      >
+                        {pendingPreviewUrl || currentImageUrl ? 'Tukar Gambar' : 'Muat Naik Gambar'}
+                      </button>
+
+                      {(pendingPreviewUrl || currentImageUrl) && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveImage}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                        >
+                          Buang Gambar
+                        </button>
+                      )}
+
+                      {!pendingPreviewUrl && isPlaceholderItemImage(currentImageUrl) && (
+                        <span className="rounded-full border border-[#e5e7eb] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#6b7280]">
+                          Imej Ilustrasi
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-[#6b7280]">
+                      Format JPG, PNG atau WEBP (maksimum 2 MB). Gambar akan dikecilkan secara automatik.
+                    </p>
+                    {imageError && (
+                      <p role="alert" className="mt-1 text-[11px] font-bold text-rose-700">
+                        {imageError}
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <label className="flex items-center gap-2 text-xs font-semibold text-[#5138a1] sm:col-span-2">
