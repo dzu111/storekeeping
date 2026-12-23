@@ -8,7 +8,13 @@ import { createClient } from '../../../lib/supabase/client';
 import { triggerNotificationEmail } from '../../../lib/triggerNotificationEmail';
 import { useStaff } from './StaffProvider';
 import Icon from './Icon';
-import { getProfileGuardrail } from '../_lib/staff';
+import { cartLineKey, getProfileGuardrail, type ModelLabel } from '../_lib/staff';
+
+type ModelAvailability = {
+  item_id: number;
+  model_label: ModelLabel;
+  qty_remaining: number;
+};
 
 export default function StaffShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/staf';
@@ -41,6 +47,8 @@ export default function StaffShell({ children }: { children: ReactNode }) {
   const [quantity, setQuantity] = useState('1');
   const [itemNote, setItemNote] = useState('');
   const [qtyError, setQtyError] = useState('');
+  const [modelOptions, setModelOptions] = useState<ModelAvailability[]>([]);
+  const [selectedModel, setSelectedModel] = useState<ModelLabel>('Model Lama');
 
   // Cart submit state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -48,12 +56,33 @@ export default function StaffShell({ children }: { children: ReactNode }) {
   const [postSubmitPrompt, setPostSubmitPrompt] = useState<boolean>(false);
 
   useEffect(() => {
+    let active = true;
     if (selectedItem) {
-      const existing = cart.find((c) => c.item_id === selectedItem.id);
       setQuantity('1');
-      setItemNote(existing?.note ?? '');
       setQtyError('');
+      setModelOptions([]);
+      setSelectedModel('Model Lama');
+      const existing = cart.find(
+        (c) => cartLineKey(c.item_id, c.model_label) === cartLineKey(selectedItem.id, 'Model Lama')
+      );
+      setItemNote(existing?.note ?? '');
+
+      createClient()
+        .rpc('get_item_model_availability', { p_item_ids: [selectedItem.id] })
+        .then(({ data }) => {
+          if (!active || !data) return;
+          const opts = (data as ModelAvailability[]).filter((m) => m.qty_remaining > 0);
+          setModelOptions(opts);
+          if (opts.length === 1) {
+            setSelectedModel(opts[0].model_label);
+          } else {
+            setSelectedModel('Model Lama');
+          }
+        });
     }
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedItem]);
 
@@ -92,6 +121,15 @@ export default function StaffShell({ children }: { children: ReactNode }) {
     else if (screen === 'Tetapan') router.push('/staf/tetapan');
   };
 
+  const hasBothModels =
+    modelOptions.some((m) => m.model_label === 'Model Lama' && m.qty_remaining > 0) &&
+    modelOptions.some((m) => m.model_label === 'Model Baru' && m.qty_remaining > 0);
+
+  const selectedModelStock =
+    modelOptions.find((m) => m.model_label === selectedModel)?.qty_remaining ??
+    selectedItem?.current_stock ??
+    0;
+
   const handleAddToCart = () => {
     if (!selectedItem) return;
     setQtyError('');
@@ -100,7 +138,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
       setQtyError('Kuantiti tidak sah.');
       return;
     }
-    const err = addToCart(selectedItem, qty, itemNote);
+    const err = addToCart(selectedItem, qty, itemNote, selectedModel, selectedModelStock);
     if (err) {
       setQtyError(err);
       return;
@@ -108,12 +146,13 @@ export default function StaffShell({ children }: { children: ReactNode }) {
     closeQuantityModal();
   };
 
-  const updateCartQty = (itemId: number, delta: number) => {
-    const line = cart.find((c) => c.item_id === itemId);
+  const updateCartQty = (itemId: number, delta: number, modelLabel: ModelLabel = 'Model Lama') => {
+    const key = cartLineKey(itemId, modelLabel);
+    const line = cart.find((c) => cartLineKey(c.item_id, c.model_label) === key);
     if (!line) return;
     const nextQty = line.qty + delta;
     if (nextQty <= 0) return;
-    const err = setLineQty(itemId, nextQty);
+    const err = setLineQty(itemId, nextQty, modelLabel);
     if (err) window.alert(err);
   };
 
@@ -138,6 +177,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
           item_id: c.item_id,
           qty: c.qty,
           note: c.note.trim() || null,
+          model_label: c.model_label ?? 'Model Lama',
         })),
         p_remarks: remarks.trim() || `Permohonan (${cart.length} item) dari web.`,
       });
@@ -411,8 +451,42 @@ export default function StaffShell({ children }: { children: ReactNode }) {
               {selectedItem.name}
             </p>
             <p className="mt-1 mb-3 text-[15px] font-bold text-[#5138a1]">
-              Baki Semasa: {selectedItem.current_stock} {selectedItem.unit}
+              Baki Semasa: {hasBothModels ? selectedModelStock : selectedItem.current_stock}{' '}
+              {selectedItem.unit}
             </p>
+
+            {hasBothModels && (
+              <div className="mb-3">
+                <label className="mb-1.5 block text-[13px] font-bold text-[#1f2937]">
+                  Pilih Model:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['Model Lama', 'Model Baru'] as const).map((m) => {
+                    const opt = modelOptions.find((x) => x.model_label === m);
+                    const baki = opt?.qty_remaining ?? 0;
+                    const active = selectedModel === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          setSelectedModel(m);
+                          setQtyError('');
+                        }}
+                        className={`rounded-[12px] border-2 px-3 py-2.5 text-left transition ${
+                          active
+                            ? 'border-[#5138a1] bg-[#f5f3ff] text-[#5138a1]'
+                            : 'border-[#e5e7eb] bg-white text-[#4b5563] hover:border-[#d8b4fe]'
+                        }`}
+                      >
+                        <p className="text-[13px] font-extrabold">{m}</p>
+                        <p className="text-[12px] font-semibold">Baki: {baki}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <label className="mt-2.5 mb-1.5 block text-[13px] font-bold text-[#1f2937]">
               Kuantiti Dipohon:
@@ -421,7 +495,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
               type="number"
               inputMode="numeric"
               min={1}
-              max={selectedItem.current_stock}
+              max={hasBothModels ? selectedModelStock : selectedItem.current_stock}
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
               className="w-full rounded-[12px] border border-[#e5e7eb] bg-[#f9fafb] p-3.5 text-[15px] text-[#1f2937] focus:border-[#5138a1] focus:outline-none"
@@ -492,16 +566,28 @@ export default function StaffShell({ children }: { children: ReactNode }) {
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto pr-1">
-                {cart.map((c) => (
-                  <div key={c.item_id} className="border-b border-[#f3f4f6] py-3">
+                {cart.map((c) => {
+                  const lineModel: ModelLabel = c.model_label ?? 'Model Lama';
+                  const lineKey = cartLineKey(c.item_id, lineModel);
+                  const lineMax = typeof c.model_stock === 'number' ? c.model_stock : c.current_stock;
+                  return (
+                  <div key={lineKey} className="border-b border-[#f3f4f6] py-3">
                     <div className="flex items-center">
                       <div className="min-w-0 flex-1 pr-3">
-                        <p className="mb-1 text-[15px] font-bold text-[#1f2937]">
-                          {c.item_code ? `${c.item_code} · ` : ''}
-                          {c.name}
-                        </p>
+                        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                          <p className="text-[15px] font-bold text-[#1f2937]">
+                            {c.item_code ? `${c.item_code} · ` : ''}
+                            {c.name}
+                          </p>
+                          {lineModel === 'Model Baru' && (
+                            <span className="rounded-md bg-[#f5f3ff] px-2 py-0.5 text-[11px] font-extrabold text-[#5138a1]">
+                              Model Baru
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[13px] font-semibold text-[#6b7280]">
-                          Baki: {c.current_stock} {c.unit}
+                          Baki: {lineMax} {c.unit}
+                          {c.model_label ? ` · ${lineModel}` : ''}
                         </p>
                       </div>
 
@@ -509,7 +595,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
                         <button
                           type="button"
                           aria-label={`Kurangkan ${c.name}`}
-                          onClick={() => updateCartQty(c.item_id, -1)}
+                          onClick={() => updateCartQty(c.item_id, -1, lineModel)}
                           className="p-2 text-[#5138a1] hover:bg-gray-200 rounded-l-[10px]"
                         >
                           <Icon name="minus" className="h-4 w-4" />
@@ -520,7 +606,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
                         <button
                           type="button"
                           aria-label={`Tambah ${c.name}`}
-                          onClick={() => updateCartQty(c.item_id, 1)}
+                          onClick={() => updateCartQty(c.item_id, 1, lineModel)}
                           className="p-2 text-[#5138a1] hover:bg-gray-200 rounded-r-[10px]"
                         >
                           <Icon name="plus" className="h-4 w-4" />
@@ -530,14 +616,15 @@ export default function StaffShell({ children }: { children: ReactNode }) {
                       <button
                         type="button"
                         aria-label={`Buang ${c.name}`}
-                        onClick={() => removeLine(c.item_id)}
+                        onClick={() => removeLine(c.item_id, lineModel)}
                         className="rounded-[8px] bg-[#fef2f2] p-2 text-[#ef4444] hover:bg-red-100"
                       >
                         <Icon name="trash" className="h-5 w-5" />
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
 
                 <div className="mt-3.5 mb-2.5">
                   <label className="mb-1.5 block text-[13px] font-bold text-[#374151]">

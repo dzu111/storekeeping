@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../../lib/supabase/client';
+import { invalidateStockSummariesCache } from '../../_hooks/useStockSummaries';
 import { getCachedDepartments } from '../../_lib/adminLookupCache';
 import {
   formatCurrencyRM,
@@ -9,6 +10,8 @@ import {
   getStockStatus,
   StockItemSummary,
 } from '../../_lib/stockRegisterHelpers';
+
+type ModelLabel = 'Model Lama' | 'Model Baru';
 
 type LedgerRow = {
   id: number | string;
@@ -21,6 +24,7 @@ type LedgerRow = {
   reference_no: string | null;
   transaction_date: string;
   department_name: string | null;
+  model_label: ModelLabel;
 };
 
 type FifoLayer = {
@@ -123,20 +127,45 @@ export function KadStokItemDetail({
   item,
   year,
   currentYear,
+  isArchived = false,
   onBack,
   onEditItem,
+  onDeleteOrArchiveItem,
+  onRestoreItem,
+  onLedgerMutated,
 }: {
   item: StockItemSummary;
   year: number;
   currentYear: number;
+  isArchived?: boolean;
   onBack: () => void;
   onEditItem?: () => void;
+  onDeleteOrArchiveItem?: () => void;
+  onRestoreItem?: () => void;
+  onLedgerMutated?: () => void;
 }) {
   const cacheKey = String(item.id);
   const [loading, setLoading] = useState(!txMemoryCache.has(cacheKey));
   const [txs, setTxs] = useState<LedgerRow[]>(txMemoryCache.get(cacheKey) ?? []);
   const [activeTab, setActiveTab] = useState<'ringkasan' | 'kad' | 'verifikasi'>('ringkasan');
   const [physicalCount, setPhysicalCount] = useState<number>(item.baki_semasa);
+
+  // Edit / Delete TERIMAAN modal state
+  const [editTx, setEditTx] = useState<LedgerRow | null>(null);
+  const [editQty, setEditQty] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editModel, setEditModel] = useState<ModelLabel>('Model Lama');
+  const [editSupplier, setEditSupplier] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+
+  const [deleteTx, setDeleteTx] = useState<LedgerRow | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteSaving, setDeleteSaving] = useState(false);
+  const [txNotice, setTxNotice] = useState('');
 
   const loadTransactions = useCallback(async () => {
     const cached = txMemoryCache.get(cacheKey);
@@ -154,7 +183,7 @@ export function KadStokItemDetail({
         supabase
           .from('inventory_transactions')
           .select(
-            'id, transaction_type, quantity, unit_price, balance_after, supplier_name, remarks, reference_no, transaction_date, department_id'
+            'id, transaction_type, quantity, unit_price, balance_after, supplier_name, remarks, reference_no, transaction_date, department_id, model_label'
           )
           .eq('item_id', item.id)
           .order('transaction_date', { ascending: true })
@@ -179,6 +208,7 @@ export function KadStokItemDetail({
         reference_no: t.reference_no ?? null,
         transaction_date: t.transaction_date,
         department_name: cachedDeptMap?.get(t.department_id) ?? null,
+        model_label: t.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
       }));
 
       txMemoryCache.set(cacheKey, mapped);
@@ -190,35 +220,136 @@ export function KadStokItemDetail({
     }
   }, [cacheKey, item.id, item.harga_seunit]);
 
+  const openEditTxModal = (row: LedgerRow) => {
+    setEditTx(row);
+    setEditQty(String(row.quantity));
+    setEditPrice(String(Number(row.unit_price ?? 0).toFixed(2)));
+    const d = new Date(Date.parse(row.transaction_date) + MYT_OFFSET_MS);
+    setEditDate(
+      !isNaN(d.getTime())
+        ? `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+        : ''
+    );
+    setEditModel(row.model_label);
+    setEditSupplier(row.supplier_name || row.remarks || '');
+    setEditReason('');
+    setEditError('');
+  };
+
+  const handleSaveEditTx = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTx) return;
+    setEditError('');
+    const qtyNum = Number(editQty);
+    const priceNum = Number(editPrice);
+    if (!Number.isInteger(qtyNum) || qtyNum <= 0) {
+      setEditError('Kuantiti terimaan mesti nombor bulat lebih daripada 0.');
+      return;
+    }
+    if (isNaN(priceNum) || priceNum < 0) {
+      setEditError('Harga seunit (RM) tidak sah.');
+      return;
+    }
+    if (!editReason.trim()) {
+      setEditError('Sebab pindaan wajib diisi.');
+      return;
+    }
+
+    setEditSaving(true);
+    const supabase = createClient();
+    const { error } = await supabase.rpc('edit_terimaan_entry', {
+      p_transaction_id: Number(editTx.id),
+      p_quantity: qtyNum,
+      p_unit_price: Number(priceNum.toFixed(4)),
+      p_received_date: editDate ? `${editDate}T09:00:00+08:00` : editTx.transaction_date,
+      p_model_label: editModel,
+      p_reason: editReason.trim(),
+      p_item_id: Number(item.id),
+      p_supplier: editSupplier.trim() || null,
+      p_reference_no: editTx.reference_no,
+    });
+    setEditSaving(false);
+
+    if (error) {
+      setEditError(error.message);
+      return;
+    }
+
+    invalidateKadStokDetailCache(item.id);
+    invalidateStockSummariesCache();
+    setEditTx(null);
+    setTxNotice('Rekod terimaan berjaya dipinda dan direkodkan dalam Log Audit.');
+    await loadTransactions();
+    onLedgerMutated?.();
+  };
+
+  const handleConfirmDeleteTx = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTx) return;
+    setDeleteError('');
+    if (!deleteReason.trim()) {
+      setDeleteError('Sebab pemadaman wajib diisi.');
+      return;
+    }
+
+    setDeleteSaving(true);
+    const supabase = createClient();
+    const { error } = await supabase.rpc('delete_terimaan_entry', {
+      p_transaction_id: Number(deleteTx.id),
+      p_reason: deleteReason.trim(),
+    });
+    setDeleteSaving(false);
+
+    if (error) {
+      setDeleteError(error.message);
+      return;
+    }
+
+    invalidateKadStokDetailCache(item.id);
+    invalidateStockSummariesCache();
+    setDeleteTx(null);
+    setTxNotice('Rekod terimaan berjaya dipadam dan direkodkan dalam Log Audit.');
+    await loadTransactions();
+    onLedgerMutated?.();
+  };
+
   useEffect(() => {
     loadTransactions();
   }, [loadTransactions]);
 
   const summary = useMemo(() => {
-    const layers: FifoLayer[] = [];
+    const layersByModel: Record<ModelLabel, FifoLayer[]> = {
+      'Model Lama': [],
+      'Model Baru': [],
+    };
     let run = 0;
 
+    const allLayers = (): FifoLayer[] => [
+      ...layersByModel['Model Lama'],
+      ...layersByModel['Model Baru'],
+    ];
     const sumLayerVal = () =>
-      Number(layers.reduce((s, l) => s + l.qty * l.price, 0).toFixed(2));
+      Number(allLayers().reduce((s, l) => s + l.qty * l.price, 0).toFixed(2));
 
     const enriched = txs.map((t) => {
       const parsedDate = parseMytDateFast(t.transaction_date);
+      const modelLayers = layersByModel[t.model_label];
       let lineValue = 0;
 
       if (t.quantity > 0) {
         const px = t.unit_price > 0 ? t.unit_price : item.harga_seunit;
         lineValue = Number((t.quantity * px).toFixed(2));
-        layers.push({ qty: t.quantity, price: px });
+        modelLayers.push({ qty: t.quantity, price: px });
       } else if (t.quantity < 0) {
         let toDeduct = Math.abs(t.quantity);
         let deductedVal = 0;
 
-        while (toDeduct > 0 && layers.length > 0) {
-          const head = layers[0];
+        while (toDeduct > 0 && modelLayers.length > 0) {
+          const head = modelLayers[0];
           if (head.qty <= toDeduct) {
             deductedVal += head.qty * head.price;
             toDeduct -= head.qty;
-            layers.shift();
+            modelLayers.shift();
           } else {
             deductedVal += toDeduct * head.price;
             head.qty -= toDeduct;
@@ -240,7 +371,7 @@ export function KadStokItemDetail({
         ...t,
         runningBalance: run,
         lineValue,
-        snapshotLayers: layers.map((l) => ({ ...l })),
+        snapshotLayers: allLayers().map((l) => ({ ...l })),
         snapshotValue: sumLayerVal(),
         ...parsedDate,
       };
@@ -401,7 +532,25 @@ export function KadStokItemDetail({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {isArchived && onRestoreItem && (
+            <button
+              type="button"
+              onClick={onRestoreItem}
+              className="cursor-pointer rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 shadow-sm transition hover:bg-emerald-100"
+            >
+              Pulihkan Item
+            </button>
+          )}
+          {!isArchived && onDeleteOrArchiveItem && (
+            <button
+              type="button"
+              onClick={onDeleteOrArchiveItem}
+              className="cursor-pointer rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 shadow-sm transition hover:bg-rose-100"
+            >
+              Padam / Arkib
+            </button>
+          )}
           {onEditItem && (
             <button
               type="button"
@@ -608,6 +757,22 @@ export function KadStokItemDetail({
           </div>
 
           <div className="space-y-4 p-5">
+            {txNotice && (
+              <div
+                role="status"
+                className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800"
+              >
+                <span>{txNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setTxNotice('')}
+                  className="rounded px-1.5 py-0.5 text-xs hover:bg-white/60"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
               <div>
                 <p className="text-xs font-bold text-amber-900">Baki Dibawa Ke Hadapan</p>
@@ -671,6 +836,9 @@ export function KadStokItemDetail({
                         <div className="mt-2.5 space-y-1.5">
                           {qData.rows.map((r) => {
                             const isIn = r.quantity > 0;
+                            const isEditableTerimaan =
+                              isIn &&
+                              (r.transaction_type === 'OPENING' || r.transaction_type === 'RESTOCK');
                             const party = isIn
                               ? r.supplier_name || r.remarks || 'PEMBEKAL'
                               : r.department_name || r.remarks || 'KELUARAN STOR';
@@ -685,8 +853,15 @@ export function KadStokItemDetail({
                                     {r.reference_no || r.transaction_type}
                                   </div>
                                 </div>
-                                <div className="col-span-5 min-w-0">
-                                  <div className="truncate font-bold text-slate-800">{party}</div>
+                                <div className="col-span-4 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate font-bold text-slate-800">{party}</span>
+                                    {r.model_label === 'Model Baru' && (
+                                      <span className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-extrabold text-indigo-700">
+                                        Model Baru
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="truncate text-[11px] text-slate-500">
                                     {isIn ? 'Terimaan' : 'Keluaran'} ·{' '}
                                     {formatCurrencyRM(r.lineValue)}
@@ -694,7 +869,7 @@ export function KadStokItemDetail({
                                   </div>
                                 </div>
                                 <div
-                                  className={`col-span-2 text-right text-sm font-extrabold tabular-nums ${
+                                  className={`col-span-1 text-right text-sm font-extrabold tabular-nums ${
                                     isIn ? 'text-emerald-700' : 'text-rose-700'
                                   }`}
                                 >
@@ -709,6 +884,37 @@ export function KadStokItemDetail({
                                   <div className="text-[9px] font-bold uppercase text-slate-400">
                                     Baki
                                   </div>
+                                </div>
+                                <div className="col-span-2 flex items-center justify-end gap-1 print:hidden">
+                                  {isEditableTerimaan ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditTxModal(r)}
+                                        className="cursor-pointer rounded-lg border border-[#e9d5ff] bg-[#f5f3ff] px-2 py-1 text-[10px] font-bold text-[#5138a1] transition hover:bg-[#e9d5ff]/60"
+                                      >
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDeleteTx(r);
+                                          setDeleteReason('');
+                                          setDeleteError('');
+                                        }}
+                                        className="cursor-pointer rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700 transition hover:bg-rose-100"
+                                      >
+                                        Padam
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span
+                                      title="Rekod keluaran / JUALAN SISA terikat kepada KEW.PS-8 / No. BPSI dan dikunci. Gunakan catatan Pelarasan jika perlu."
+                                      className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-semibold text-slate-400"
+                                    >
+                                      Dikunci
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -819,6 +1025,201 @@ export function KadStokItemDetail({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+      {/* Modal: Edit Rekod TERIMAAN */}
+      {editTx && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#5138a1]/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Rekod Terimaan"
+        >
+          <form
+            onSubmit={handleSaveEditTx}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[#ede9fe] bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#5138a1]">
+                Edit Rekod Terimaan #{editTx.id}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditTx(null)}
+                className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            {editError && (
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">
+                {editError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">Kuantiti *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editQty}
+                  onChange={(e) => setEditQty(e.target.value)}
+                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm font-bold text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">Harga Seunit (RM) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  required
+                  value={editPrice}
+                  onChange={(e) => setEditPrice(e.target.value)}
+                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm font-bold text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">Tarikh Terima</label>
+                <input
+                  type="date"
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">Model</label>
+                <div className="inline-flex w-full rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] p-0.5">
+                  {(['Model Lama', 'Model Baru'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setEditModel(m)}
+                      className={`flex-1 cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                        editModel === m ? 'bg-[#5138a1] text-white' : 'text-[#5138a1]'
+                      }`}
+                    >
+                      {m === 'Model Lama' ? 'Lama' : 'Baru'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">Pembekal / Catatan</label>
+                <input
+                  type="text"
+                  value={editSupplier}
+                  onChange={(e) => setEditSupplier(e.target.value)}
+                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">
+                  Sebab Pindaan *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="Nyatakan sebab pindaan (direkodkan dalam Log Audit)..."
+                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-xs text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditTx(null)}
+                className="rounded-xl bg-[#f5f3ff] px-4 py-2 text-xs font-bold text-[#5138a1]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={editSaving}
+                className="rounded-xl bg-[#5138a1] px-4 py-2 text-xs font-bold text-white hover:bg-[#432b85] disabled:opacity-50"
+              >
+                {editSaving ? 'Menyimpan...' : 'Simpan Pindaan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Padam Rekod TERIMAAN */}
+      {deleteTx && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#5138a1]/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Padam Rekod Terimaan"
+        >
+          <form
+            onSubmit={handleConfirmDeleteTx}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-rose-200 bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-rose-700">
+                Padam Rekod Terimaan #{deleteTx.id}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteTx(null)}
+                className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Anda akan memadam rekod terimaan <strong>+{formatInt(deleteTx.quantity)} {item.unit}</strong>{' '}
+              (@ {formatCurrencyRM(deleteTx.unit_price)} · {deleteTx.model_label}). Pemadaman hanya
+              dibenarkan jika tiada unit daripada batch ini telah dikeluarkan.
+            </p>
+
+            {deleteError && (
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">
+                {deleteError}
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-rose-700">
+                Sebab Padam *
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="Nyatakan sebab pemadaman (direkodkan dalam Log Audit)..."
+                className="w-full rounded-xl border border-rose-200 px-3 py-2 text-xs text-slate-800 focus:border-rose-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteTx(null)}
+                className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={deleteSaving}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteSaving ? 'Memadam...' : 'Sahkan Padam'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

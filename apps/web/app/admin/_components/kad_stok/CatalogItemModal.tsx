@@ -108,6 +108,9 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
   const [imageError, setImageError] = useState('');
   const [previewFailed, setPreviewFailed] = useState(false);
 
+  const todayMytIsoDate = () =>
+    new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+
   const [form, setForm] = useState({
     item_code: '',
     name: '',
@@ -118,6 +121,9 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
     unit_price: '0.00',
     minimum_stock: '5',
     current_stock: '0',
+    opening_unit_price: '',
+    opening_model_label: 'Model Lama' as 'Model Lama' | 'Model Baru',
+    opening_date: todayMytIsoDate(),
     search_keywords: '',
     is_active: true,
   });
@@ -162,6 +168,9 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
           unit_price: String(Number(it.unit_price ?? 0).toFixed(2)),
           minimum_stock: String(it.minimum_stock ?? 0),
           current_stock: String(it.current_stock ?? 0),
+          opening_unit_price: '',
+          opening_model_label: 'Model Lama',
+          opening_date: todayMytIsoDate(),
           search_keywords: it.search_keywords ?? '',
           is_active: it.is_active !== false,
         });
@@ -326,22 +335,41 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
       return;
     }
 
-    const { data: createdItem, error: insErr } = await supabase
-      .from('items')
-      .insert({ ...payload, current_stock: 0 })
-      .select('id')
-      .single();
+    const openingPriceNum =
+      form.opening_unit_price.trim() !== ''
+        ? Math.max(0, Number(form.opening_unit_price) || 0)
+        : parsedPrice;
+    const openingDateIso = form.opening_date
+      ? `${form.opening_date}T09:00:00+08:00`
+      : new Date().toISOString();
 
-    if (insErr || !createdItem) {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('add_item_with_opening_stock', {
+      p_item_code: payload.item_code,
+      p_name: payload.name,
+      p_category_id: payload.category_id,
+      p_subcategory_id: payload.subcategory_id,
+      p_cabinet_id: payload.cabinet_id,
+      p_unit: payload.unit,
+      p_unit_price: parsedPrice,
+      p_minimum_stock: payload.minimum_stock,
+      p_search_keywords: payload.search_keywords,
+      p_opening_qty: initialQty,
+      p_opening_unit_price: openingPriceNum,
+      p_opening_model_label: form.opening_model_label,
+      p_opening_date: openingDateIso,
+    });
+
+    const newItemId = (rpcRes as { item_id?: number } | null)?.item_id;
+    if (rpcErr || !newItemId) {
       setSubmitting(false);
-      setError(insErr?.message || 'Gagal mendaftar item baharu.');
+      setError(rpcErr?.message || 'Gagal mendaftar item baharu.');
       return;
     }
 
     if (pendingFile) {
       try {
-        const uploadedUrl = await uploadItemImage(supabase, createdItem.id, pendingFile);
-        await supabase.from('items').update({ image_url: uploadedUrl }).eq('id', createdItem.id);
+        const uploadedUrl = await uploadItemImage(supabase, newItemId, pendingFile);
+        await supabase.from('items').update({ image_url: uploadedUrl }).eq('id', newItemId);
       } catch (upErr: unknown) {
         setSubmitting(false);
         invalidateStockSummariesCache();
@@ -350,30 +378,6 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
             upErr instanceof Error ? upErr.message : 'Ralat muat naik'
           }`
         );
-        return;
-      }
-    }
-
-    if (initialQty > 0) {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      const { error: txErr } = await supabase.from('inventory_transactions').insert({
-        item_id: createdItem.id,
-        transaction_type: 'OPENING',
-        quantity: initialQty,
-        transaction_date: new Date().toISOString(),
-        unit_price: parsedPrice,
-        balance_after: initialQty,
-        reference_no: 'BAKI-AWAL',
-        remarks: 'Baki awal pendaftaran item baharu',
-        created_by: user?.id ?? null,
-      });
-
-      if (txErr) {
-        setSubmitting(false);
-        setError(`Item didaftarkan tetapi gagal merekod baki awal: ${txErr.message}`);
         return;
       }
     }
@@ -531,15 +535,68 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
               </div>
 
               {!isEdit && (
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-bold text-[#5138a1]">Baki Awal (OPENING)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={form.current_stock}
-                    onChange={(e) => setForm({ ...form, current_stock: e.target.value })}
-                    className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
-                  />
+                <div className="sm:col-span-2 rounded-2xl border border-[#e9d5ff] bg-[#faf8ff] p-3.5 space-y-3">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#5138a1]">Stok Awal (Pilihan)</p>
+                    <p className="text-[11px] text-slate-500">
+                      Biarkan kuantiti 0 untuk mendaftar item tanpa baki awal.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-[#5138a1]">Kuantiti</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={form.current_stock}
+                        onChange={(e) => setForm({ ...form, current_stock: e.target.value })}
+                        placeholder="0"
+                        className="w-full rounded-xl border border-[#e9d5ff] bg-white px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-[#5138a1]">
+                        Harga Seunit Stok Awal (RM)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={form.opening_unit_price}
+                        onChange={(e) => setForm({ ...form, opening_unit_price: e.target.value })}
+                        placeholder={form.unit_price || '0.00'}
+                        className="w-full rounded-xl border border-[#e9d5ff] bg-white px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-[#5138a1]">Model</label>
+                      <div className="inline-flex w-full rounded-xl border border-[#e9d5ff] bg-white p-0.5">
+                        {(['Model Lama', 'Model Baru'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setForm({ ...form, opening_model_label: m })}
+                            className={`flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                              form.opening_model_label === m
+                                ? 'bg-[#5138a1] text-white'
+                                : 'text-[#5138a1] hover:bg-[#f5f3ff]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-[#5138a1]">Tarikh Terima</label>
+                      <input
+                        type="date"
+                        value={form.opening_date}
+                        onChange={(e) => setForm({ ...form, opening_date: e.target.value })}
+                        className="w-full rounded-xl border border-[#e9d5ff] bg-white px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 

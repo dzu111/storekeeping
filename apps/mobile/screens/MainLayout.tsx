@@ -39,11 +39,24 @@ const smoothLayoutAnim = {
   delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
 };
 
+type ModelLabel = 'Model Lama' | 'Model Baru';
+
+interface ModelAvailability {
+  item_id: number;
+  model_label: ModelLabel;
+  qty_remaining: number;
+}
+
 interface CartItem {
   item: any;
   quantity: number;
   note: string;
+  model_label: ModelLabel;
+  model_stock: number;
 }
+
+const mobileCartKey = (itemId: number, modelLabel: ModelLabel = 'Model Lama') =>
+  `${itemId}::${modelLabel}`;
 
 export default function MainLayout() {
   const [currentScreen, setCurrentScreen] = useState<'Home' | 'Catalog' | 'Panduan' | 'Tetapan'>('Home');
@@ -63,6 +76,8 @@ export default function MainLayout() {
   const [isCartOpen, setIsCartOpen] = useState(false);
 
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [modelOptions, setModelOptions] = useState<ModelAvailability[]>([]);
+  const [selectedModel, setSelectedModel] = useState<ModelLabel>('Model Lama');
   const [quantity, setQuantity] = useState('1');
   const [itemNote, setItemNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -124,24 +139,52 @@ export default function MainLayout() {
       Alert.alert('Stok Habis', `${item?.name || 'Item ini'} kehabisan stok buat masa ini.`);
       return;
     }
-    const existing = cart.find((c) => c.item.id === item.id);
+    const existing = cart.find(
+      (c) => mobileCartKey(c.item.id, c.model_label) === mobileCartKey(item.id, 'Model Lama')
+    );
     setSelectedItem(item);
+    setModelOptions([]);
+    setSelectedModel('Model Lama');
     setQuantity('1');
     setItemNote(existing?.note ?? '');
+
+    supabase
+      .rpc('get_item_model_availability', { p_item_ids: [item.id] })
+      .then(({ data }) => {
+        if (!data) return;
+        const opts = (data as ModelAvailability[]).filter((m) => m.qty_remaining > 0);
+        setModelOptions(opts);
+        if (opts.length === 1) {
+          setSelectedModel(opts[0].model_label);
+        } else {
+          setSelectedModel('Model Lama');
+        }
+      });
   };
+
+  const hasBothModels =
+    modelOptions.some((m) => m.model_label === 'Model Lama' && m.qty_remaining > 0) &&
+    modelOptions.some((m) => m.model_label === 'Model Baru' && m.qty_remaining > 0);
+
+  const selectedModelStock =
+    modelOptions.find((m) => m.model_label === selectedModel)?.qty_remaining ??
+    selectedItem?.current_stock ??
+    0;
 
   const addToCart = () => {
     const qty = parseInt(quantity, 10);
     if (isNaN(qty) || qty <= 0) return Alert.alert('Ralat', 'Kuantiti tidak sah.');
 
-    const existingIndex = cart.findIndex((c) => c.item.id === selectedItem.id);
+    const key = mobileCartKey(selectedItem.id, selectedModel);
+    const existingIndex = cart.findIndex((c) => mobileCartKey(c.item.id, c.model_label) === key);
     const currentCartQty = existingIndex >= 0 ? cart[existingIndex].quantity : 0;
     const totalQty = currentCartQty + qty;
+    const maxAllowed = hasBothModels ? selectedModelStock : selectedItem.current_stock;
 
-    if (totalQty > selectedItem.current_stock) {
+    if (totalQty > maxAllowed) {
       return Alert.alert(
         'Stok Tidak Mencukupi',
-        `Jumlah yang dipohon (${totalQty}) melebihi baki stok semasa iaitu ${selectedItem.current_stock}.`
+        `Jumlah yang dipohon (${totalQty}) melebihi baki stok semasa iaitu ${maxAllowed}.`
       );
     }
 
@@ -152,38 +195,61 @@ export default function MainLayout() {
       newCart[existingIndex] = {
         ...newCart[existingIndex],
         quantity: totalQty,
+        model_label: selectedModel,
+        model_stock: maxAllowed,
         note: cleanNote || newCart[existingIndex].note,
       };
       setCart(newCart);
     } else {
-      setCart([...cart, { item: selectedItem, quantity: qty, note: cleanNote }]);
+      setCart([
+        ...cart,
+        {
+          item: selectedItem,
+          quantity: qty,
+          note: cleanNote,
+          model_label: selectedModel,
+          model_stock: maxAllowed,
+        },
+      ]);
     }
     setSelectedItem(null);
     setQuantity('1');
     setItemNote('');
   };
 
-  const updateCartQty = (itemId: number, delta: number) => {
-    const itemInCart = cart.find((c) => c.item.id === itemId);
+  const updateCartQty = (itemId: number, delta: number, modelLabel: ModelLabel = 'Model Lama') => {
+    const key = mobileCartKey(itemId, modelLabel);
+    const itemInCart = cart.find((c) => mobileCartKey(c.item.id, c.model_label) === key);
     if (!itemInCart) return;
 
     const newQty = itemInCart.quantity + delta;
-    if (newQty > itemInCart.item.current_stock) {
+    const maxAllowed = itemInCart.model_stock ?? itemInCart.item.current_stock;
+    if (newQty > maxAllowed) {
       return Alert.alert('Stok Maksimum', 'Anda tidak boleh memohon lebih daripada baki sedia ada.');
     }
     if (newQty <= 0) return;
 
     LayoutAnimation.configureNext(smoothLayoutAnim);
-    setCart(cart.map((c) => (c.item.id === itemId ? { ...c, quantity: newQty } : c)));
+    setCart(
+      cart.map((c) =>
+        mobileCartKey(c.item.id, c.model_label) === key ? { ...c, quantity: newQty } : c
+      )
+    );
   };
 
-  const updateCartNote = (itemId: number, text: string) => {
-    setCart((prev) => prev.map((c) => (c.item.id === itemId ? { ...c, note: text } : c)));
+  const updateCartNote = (itemId: number, text: string, modelLabel: ModelLabel = 'Model Lama') => {
+    const key = mobileCartKey(itemId, modelLabel);
+    setCart((prev) =>
+      prev.map((c) =>
+        mobileCartKey(c.item.id, c.model_label) === key ? { ...c, note: text } : c
+      )
+    );
   };
 
-  const removeFromCart = (itemId: number) => {
+  const removeFromCart = (itemId: number, modelLabel: ModelLabel = 'Model Lama') => {
+    const key = mobileCartKey(itemId, modelLabel);
     LayoutAnimation.configureNext(smoothLayoutAnim);
-    setCart(cart.filter((c) => c.item.id !== itemId));
+    setCart(cart.filter((c) => mobileCartKey(c.item.id, c.model_label) !== key));
   };
 
   const missingSignature = !userProfile?.signature_data || !String(userProfile.signature_data).trim();
@@ -257,6 +323,8 @@ export default function MainLayout() {
           item: live,
           quantity: qtyToAdd,
           note: cleanNote,
+          model_label: (ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama') as ModelLabel,
+          model_stock: live.current_stock,
         });
       }
       addedCount += 1;
@@ -311,6 +379,7 @@ export default function MainLayout() {
           item_id: c.item.id,
           qty: c.quantity,
           note: c.note.trim() || null,
+          model_label: c.model_label ?? 'Model Lama',
         })),
         p_remarks: requestRemarks.trim() || `Permohonan (${cart.length} item) dari mobile.`,
       });
@@ -528,8 +597,37 @@ export default function MainLayout() {
               {selectedItem?.name}
             </Text>
             <Text style={styles.modalText}>
-              Baki Semasa: {selectedItem?.current_stock} {selectedItem?.unit}
+              Baki Semasa: {hasBothModels ? selectedModelStock : selectedItem?.current_stock}{' '}
+              {selectedItem?.unit}
             </Text>
+
+            {hasBothModels && (
+              <View style={styles.modelPickerWrap}>
+                <Text style={styles.label}>Pilih Model:</Text>
+                <View style={styles.modelPickerRow}>
+                  {(['Model Lama', 'Model Baru'] as const).map((m) => {
+                    const opt = modelOptions.find((x) => x.model_label === m);
+                    const baki = opt?.qty_remaining ?? 0;
+                    const active = selectedModel === m;
+                    return (
+                      <TouchableOpacity
+                        key={m}
+                        activeOpacity={0.7}
+                        onPress={() => setSelectedModel(m)}
+                        style={[styles.modelBtn, active && styles.modelBtnActive]}
+                      >
+                        <Text style={[styles.modelBtnTitle, active && styles.modelBtnTitleActive]}>
+                          {m}
+                        </Text>
+                        <Text style={[styles.modelBtnSub, active && styles.modelBtnSubActive]}>
+                          Baki: {baki}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
 
             <Text style={styles.label}>Kuantiti Dipohon:</Text>
             <TextInput
@@ -585,8 +683,11 @@ export default function MainLayout() {
               </View>
             ) : (
               <ScrollView style={styles.cartList}>
-                {cart.map((c) => (
-                  <View key={c.item.id} style={styles.cartItemBlock}>
+                {cart.map((c) => {
+                  const lineKey = mobileCartKey(c.item.id, c.model_label);
+                  const lineMax = c.model_stock ?? c.item.current_stock;
+                  return (
+                  <View key={lineKey} style={styles.cartItemBlock}>
                     <View style={styles.cartItem}>
                       <View style={styles.cartItemInfo}>
                         <Text style={styles.cartItemName}>
@@ -594,24 +695,26 @@ export default function MainLayout() {
                           {c.item.name}
                         </Text>
                         <Text style={styles.cartItemQty}>
-                          Baki: {c.item.current_stock} {c.item.unit}
+                          Baki: {lineMax} {c.item.unit}
+                          {c.model_label === 'Model Baru' ? ' · Model Baru' : ''}
                         </Text>
                       </View>
                       <View style={styles.cartCounterContainer}>
-                        <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, -1)}>
+                        <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, -1, c.model_label)}>
                           <Feather name="minus" size={16} color="#5138a1" />
                         </TouchableOpacity>
                         <Text style={styles.counterText}>{c.quantity}</Text>
-                        <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, 1)}>
+                        <TouchableOpacity style={styles.counterBtn} onPress={() => updateCartQty(c.item.id, 1, c.model_label)}>
                           <Feather name="plus" size={16} color="#5138a1" />
                         </TouchableOpacity>
                       </View>
-                      <TouchableOpacity onPress={() => removeFromCart(c.item.id)} style={styles.removeBtn}>
+                      <TouchableOpacity onPress={() => removeFromCart(c.item.id, c.model_label)} style={styles.removeBtn}>
                         <Feather name="trash-2" size={20} color="#ef4444" />
                       </TouchableOpacity>
                     </View>
                   </View>
-                ))}
+                  );
+                })}
 
                 <View style={styles.remarksWrap}>
                   <Text style={styles.remarksLabel}>Catatan Keseluruhan Permohonan (Pilihan):</Text>
@@ -734,6 +837,14 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#1f2937' },
   modalSubtitle: { fontSize: 16, fontWeight: '600', color: '#6b7280', marginTop: 8, marginBottom: 4 },
   modalText: { fontSize: 15, marginBottom: 12, color: '#5138a1', fontWeight: '700' },
+  modelPickerWrap: { marginBottom: 8 },
+  modelPickerRow: { flexDirection: 'row', gap: 10 },
+  modelBtn: { flex: 1, borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 12, backgroundColor: '#ffffff' },
+  modelBtnActive: { borderColor: '#5138a1', backgroundColor: '#f5f3ff' },
+  modelBtnTitle: { fontSize: 13, fontWeight: '800', color: '#4b5563' },
+  modelBtnTitleActive: { color: '#5138a1' },
+  modelBtnSub: { fontSize: 12, fontWeight: '600', color: '#6b7280', marginTop: 2 },
+  modelBtnSubActive: { color: '#5138a1' },
   label: { fontSize: 13, fontWeight: '700', marginTop: 10, marginBottom: 6, color: '#1f2937' },
   modalInput: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 14, fontSize: 15, backgroundColor: '#f9fafb', color: '#1f2937' },
   noteInput: { minHeight: 64, textAlignVertical: 'top' },

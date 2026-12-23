@@ -5,10 +5,12 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '../../../lib/supabase/client';
 import {
   PROFILE_COLUMNS,
+  cartLineKey,
   hasSignature,
   normRole,
   type CartLine,
   type CategoryOpt,
+  type ModelLabel,
   type StaffProfile,
 } from '../_lib/staff';
 
@@ -46,11 +48,17 @@ type StaffContextValue = {
   cartReady: boolean;
   remarks: string;
   setRemarks: (v: string) => void;
-  addToCart: (item: AddableItem, qty: number, note: string) => string | null;
-  setLineQty: (itemId: number, qty: number) => string | null;
-  setLineNote: (itemId: number, note: string) => void;
+  addToCart: (
+    item: AddableItem,
+    qty: number,
+    note: string,
+    modelLabel?: ModelLabel,
+    modelStock?: number
+  ) => string | null;
+  setLineQty: (itemId: number, qty: number, modelLabel?: ModelLabel) => string | null;
+  setLineNote: (itemId: number, note: string, modelLabel?: ModelLabel) => void;
   syncStock: (stockById: Map<number, number>) => void;
-  removeLine: (itemId: number) => void;
+  removeLine: (itemId: number, modelLabel?: ModelLabel) => void;
   clearCart: () => void;
   reorderItems: (
     lines: { item_id: number; qty: number; note: string; fallbackName?: string }[]
@@ -163,54 +171,91 @@ export default function StaffProvider({
     setSelectedItem(null);
   }, []);
 
-  const addToCart = useCallback((item: AddableItem, qty: number, note: string) => {
-    if (!Number.isInteger(qty) || qty <= 0) return 'Kuantiti tidak sah.';
-    const existing = cartRef.current.find((c) => c.item_id === item.id);
-    const total = (existing?.qty ?? 0) + qty;
-    if (total > item.current_stock) {
-      return `Jumlah yang dipohon (${total}) melebihi baki stok semasa iaitu ${item.current_stock}.`;
-    }
-    const cleanNote = note.trim();
-    setCart((prev) => {
-      const idx = prev.findIndex((c) => c.item_id === item.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = {
-          ...next[idx],
-          qty: total,
-          current_stock: item.current_stock,
-          note: cleanNote || next[idx].note,
-        };
-        return next;
+  const addToCart = useCallback(
+    (
+      item: AddableItem,
+      qty: number,
+      note: string,
+      modelLabel: ModelLabel = 'Model Lama',
+      modelStock?: number
+    ) => {
+      if (!Number.isInteger(qty) || qty <= 0) return 'Kuantiti tidak sah.';
+      const effectiveMax = typeof modelStock === 'number' ? modelStock : item.current_stock;
+      const targetKey = cartLineKey(item.id, modelLabel);
+      const existing = cartRef.current.find(
+        (c) => cartLineKey(c.item_id, c.model_label) === targetKey
+      );
+      const total = (existing?.qty ?? 0) + qty;
+      if (total > effectiveMax) {
+        return `Jumlah yang dipohon (${total}) melebihi baki stok semasa (${effectiveMax}).`;
       }
-      return [
-        ...prev,
-        {
-          item_id: item.id,
-          item_code: item.item_code,
-          name: item.name,
-          unit: item.unit,
-          current_stock: item.current_stock,
-          qty,
-          note: cleanNote,
-        },
-      ];
-    });
-    return null;
-  }, []);
+      const cleanNote = note.trim();
+      setCart((prev) => {
+        const idx = prev.findIndex((c) => cartLineKey(c.item_id, c.model_label) === targetKey);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = {
+            ...next[idx],
+            qty: total,
+            current_stock: item.current_stock,
+            model_label: modelLabel,
+            model_stock: effectiveMax,
+            note: cleanNote || next[idx].note,
+          };
+          return next;
+        }
+        return [
+          ...prev,
+          {
+            item_id: item.id,
+            item_code: item.item_code,
+            name: item.name,
+            unit: item.unit,
+            current_stock: item.current_stock,
+            model_label: modelLabel,
+            model_stock: effectiveMax,
+            qty,
+            note: cleanNote,
+          },
+        ];
+      });
+      return null;
+    },
+    []
+  );
 
-  const setLineQty = useCallback((itemId: number, qty: number) => {
-    const line = cartRef.current.find((c) => c.item_id === itemId);
-    if (!line) return null;
-    if (!Number.isInteger(qty) || qty <= 0) return 'Kuantiti mesti sekurang-kurangnya 1.';
-    if (qty > line.current_stock) return 'Anda tidak boleh memohon lebih daripada baki sedia ada.';
-    setCart((prev) => prev.map((c) => (c.item_id === itemId ? { ...c, qty } : c)));
-    return null;
-  }, []);
+  const setLineQty = useCallback(
+    (itemId: number, qty: number, modelLabel: ModelLabel = 'Model Lama') => {
+      const targetKey = cartLineKey(itemId, modelLabel);
+      const line = cartRef.current.find(
+        (c) => cartLineKey(c.item_id, c.model_label) === targetKey
+      );
+      if (!line) return null;
+      if (!Number.isInteger(qty) || qty <= 0) return 'Kuantiti mesti sekurang-kurangnya 1.';
+      const effectiveMax =
+        typeof line.model_stock === 'number' ? line.model_stock : line.current_stock;
+      if (qty > effectiveMax) return 'Anda tidak boleh memohon lebih daripada baki sedia ada.';
+      setCart((prev) =>
+        prev.map((c) =>
+          cartLineKey(c.item_id, c.model_label) === targetKey ? { ...c, qty } : c
+        )
+      );
+      return null;
+    },
+    []
+  );
 
-  const setLineNote = useCallback((itemId: number, note: string) => {
-    setCart((prev) => prev.map((c) => (c.item_id === itemId ? { ...c, note } : c)));
-  }, []);
+  const setLineNote = useCallback(
+    (itemId: number, note: string, modelLabel: ModelLabel = 'Model Lama') => {
+      const targetKey = cartLineKey(itemId, modelLabel);
+      setCart((prev) =>
+        prev.map((c) =>
+          cartLineKey(c.item_id, c.model_label) === targetKey ? { ...c, note } : c
+        )
+      );
+    },
+    []
+  );
 
   const syncStock = useCallback((stockById: Map<number, number>) => {
     setCart((prev) =>
@@ -218,8 +263,9 @@ export default function StaffProvider({
     );
   }, []);
 
-  const removeLine = useCallback((itemId: number) => {
-    setCart((prev) => prev.filter((c) => c.item_id !== itemId));
+  const removeLine = useCallback((itemId: number, modelLabel: ModelLabel = 'Model Lama') => {
+    const targetKey = cartLineKey(itemId, modelLabel);
+    setCart((prev) => prev.filter((c) => cartLineKey(c.item_id, c.model_label) !== targetKey));
   }, []);
 
   const clearCart = useCallback(() => {

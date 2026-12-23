@@ -9,7 +9,13 @@ import {
   sendNotificationEmailForEvent,
 } from '../../../../lib/notificationEmail';
 
-type Line = { id: number; approved_qty: number; note?: string };
+type Line = {
+  id: number;
+  approved_qty: number;
+  note?: string;
+  model_label?: 'Model Lama' | 'Model Baru';
+  model_override_reason?: string;
+};
 export type ProcessResult = { error: string } | { ok: true };
 
 export async function processRequest(
@@ -41,6 +47,8 @@ export async function processRequest(
         id: l.id,
         qty: l.approved_qty,
         note: (l.note ?? '').trim(),
+        model_label: l.model_label ?? 'Model Lama',
+        model_override_reason: (l.model_override_reason ?? '').trim() || undefined,
       })),
     });
     if (error) return { error: error.message };

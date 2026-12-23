@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
-import { useStockSummaries } from '../_hooks/useStockSummaries';
+import { invalidateStockSummariesCache, useStockSummaries } from '../_hooks/useStockSummaries';
 import { formatInt, StockItemSummary } from '../_lib/stockRegisterHelpers';
 import { CatalogItemModal } from './kad_stok/CatalogItemModal';
 import { FilterBar } from './kad_stok/FilterBar';
@@ -10,6 +10,11 @@ import { ItemCard, ItemCardSkeleton } from './kad_stok/ItemCard';
 import { KadStokItemDetail } from './kad_stok/KadStokItemDetail';
 
 type ActiveStatusFilter = 'ACTIVE' | 'ALL' | 'INACTIVE';
+
+type ArchivedItemSummary = StockItemSummary & {
+  archived_reason?: string | null;
+  archived_at?: string | null;
+};
 
 type KadStokPageProps = {
   controlledYear?: number;
@@ -31,11 +36,21 @@ export default function KadStokPage({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedAlmari, setSelectedAlmari] = useState<string>('Semua');
   const [statusFilter, setStatusFilter] = useState<ActiveStatusFilter>('ACTIVE');
-  const [inactiveItems, setInactiveItems] = useState<StockItemSummary[]>([]);
+  const [inactiveItems, setInactiveItems] = useState<ArchivedItemSummary[]>([]);
   const [page, setPage] = useState<number>(1);
   const [selectedItem, setSelectedItem] = useState<StockItemSummary | null>(null);
   const [modalItemId, setModalItemId] = useState<number | string | null | undefined>(undefined);
   const [notice, setNotice] = useState<string>('');
+
+  // Hybrid Delete / Archive modal state
+  const [deleteTarget, setDeleteTarget] = useState<StockItemSummary | null>(null);
+  const [deleteHistoryLoading, setDeleteHistoryLoading] = useState(false);
+  const [deleteHasHistory, setDeleteHasHistory] = useState<boolean>(true);
+  const [deleteHistoryMeta, setDeleteHistoryMeta] = useState<{ tx: number; req: number }>({ tx: 0, req: 0 });
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deletingItem, setDeletingItem] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | number | null>(null);
 
   useEffect(() => {
     const mytYear = new Date(Date.now() + MYT_OFFSET_MS).getUTCFullYear();
@@ -65,11 +80,11 @@ export default function KadStokPage({
     const supabase = createClient();
     const { data } = await supabase
       .from('items')
-      .select('id, item_code, name, unit, unit_price, current_stock, minimum_stock, cabinets(name), categories(name)')
+      .select('id, item_code, name, unit, unit_price, current_stock, minimum_stock, archived_reason, archived_at, cabinets(name), categories(name)')
       .eq('is_active', false)
       .order('item_code', { ascending: true });
 
-    const mapped: StockItemSummary[] = (data ?? []).map((row: any) => {
+    const mapped: ArchivedItemSummary[] = (data ?? []).map((row: any) => {
       const cab = Array.isArray(row.cabinets) ? row.cabinets[0] : row.cabinets;
       const cat = Array.isArray(row.categories) ? row.categories[0] : row.categories;
       const qty = Number(row.current_stock ?? 0);
@@ -90,6 +105,8 @@ export default function KadStokPage({
         paras_maks: min * 3,
         quarter_closes: [qty, qty, qty, qty],
         has_year_data: false,
+        archived_reason: row.archived_reason ?? null,
+        archived_at: row.archived_at ?? null,
       };
     });
     setInactiveItems(mapped);
@@ -186,15 +203,104 @@ export default function KadStokPage({
     URL.revokeObjectURL(url);
   };
 
+  const openDeleteOrArchiveModal = async (target: StockItemSummary) => {
+    setDeleteTarget(target);
+    setDeleteReason('');
+    setDeleteError('');
+    setDeleteHistoryLoading(true);
+    const supabase = createClient();
+    const { data, error: histErr } = await supabase.rpc('get_item_history_status', {
+      p_item_id: Number(target.id),
+    });
+    setDeleteHistoryLoading(false);
+    if (histErr || !data) {
+      setDeleteHasHistory(true);
+      setDeleteHistoryMeta({ tx: 0, req: 0 });
+      return;
+    }
+    const res = data as { has_history?: boolean; tx_count?: number; request_count?: number };
+    setDeleteHasHistory(Boolean(res.has_history));
+    setDeleteHistoryMeta({ tx: res.tx_count ?? 0, req: res.request_count ?? 0 });
+  };
+
+  const handleConfirmDeleteOrArchive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    setDeleteError('');
+    if (deleteHasHistory && !deleteReason.trim()) {
+      setDeleteError('Sebab pengarkiban wajib diisi.');
+      return;
+    }
+
+    setDeletingItem(true);
+    const supabase = createClient();
+    const { data, error: delErr } = await supabase.rpc('delete_or_archive_item', {
+      p_item_id: Number(deleteTarget.id),
+      p_reason: deleteReason.trim() || null,
+    });
+    setDeletingItem(false);
+
+    if (delErr) {
+      setDeleteError(delErr.message);
+      return;
+    }
+
+    const mode = (data as { mode?: string } | null)?.mode;
+    invalidateStockSummariesCache();
+    setDeleteTarget(null);
+    setSelectedItem(null);
+    setNotice(
+      mode === 'HARD_DELETED'
+        ? `Item "${deleteTarget.no_kod}" telah dipadam kekal daripada pangkalan data.`
+        : `Item "${deleteTarget.no_kod}" telah diarkibkan dan disembunyikan daripada katalog staf.`
+    );
+    await Promise.all([refetch(), loadInactiveItems()]);
+    onCatalogChanged?.();
+  };
+
+  const handleRestoreItem = async (target: StockItemSummary) => {
+    setRestoringId(target.id);
+    const supabase = createClient();
+    const { error: resErr } = await supabase.rpc('restore_archived_item', {
+      p_item_id: Number(target.id),
+      p_reason: 'Dipulihkan oleh Admin daripada senarai arkib',
+    });
+    setRestoringId(null);
+
+    if (resErr) {
+      setNotice(`Gagal memulihkan item: ${resErr.message}`);
+      return;
+    }
+
+    invalidateStockSummariesCache();
+    setSelectedItem(null);
+    setNotice(`Item "${target.no_kod} — ${target.perihal_stok}" berjaya dipulihkan ke katalog aktif.`);
+    await Promise.all([refetch(), loadInactiveItems()]);
+    onCatalogChanged?.();
+  };
+
+  const archivedIdSet = useMemo(
+    () => new Set(inactiveItems.map((i) => String(i.id))),
+    [inactiveItems]
+  );
+
   if (selectedItem) {
+    const isSelArchived = archivedIdSet.has(String(selectedItem.id));
     return (
       <>
         <KadStokItemDetail
           item={selectedItem}
           year={selectedYear}
           currentYear={currentYear}
+          isArchived={isSelArchived}
           onBack={() => setSelectedItem(null)}
           onEditItem={() => setModalItemId(selectedItem.id)}
+          onDeleteOrArchiveItem={() => openDeleteOrArchiveModal(selectedItem)}
+          onRestoreItem={() => handleRestoreItem(selectedItem)}
+          onLedgerMutated={async () => {
+            await Promise.all([refetch(), loadInactiveItems()]);
+            onCatalogChanged?.();
+          }}
         />
         {modalItemId !== undefined && (
           <CatalogItemModal
@@ -205,6 +311,103 @@ export default function KadStokPage({
               await handleCatalogSaved(msgText);
             }}
           />
+        )}
+        {deleteTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#5138a1]/60 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Padam atau Arkib Item"
+          >
+            <form
+              onSubmit={handleConfirmDeleteOrArchive}
+              className="w-full max-w-md space-y-4 rounded-2xl border border-rose-200 bg-white p-6 shadow-2xl"
+            >
+              <h3 className="text-base font-bold text-[#5138a1]">
+                {deleteHistoryLoading
+                  ? 'Menyemak Sejarah Item...'
+                  : deleteHasHistory
+                  ? 'Arkibkan Item'
+                  : 'Padam Kekal Item'}
+              </h3>
+              <p className="text-xs font-semibold text-slate-700">
+                {deleteTarget.no_kod} — {deleteTarget.perihal_stok}
+              </p>
+
+              {!deleteHistoryLoading && (
+                <div
+                  className={`rounded-xl border p-3 text-xs ${
+                    deleteHasHistory
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-rose-200 bg-rose-50 text-rose-800'
+                  }`}
+                >
+                  {deleteHasHistory ? (
+                    <>
+                      Item ini mempunyai sejarah rekod ({deleteHistoryMeta.tx} transaksi lejar,{' '}
+                      {deleteHistoryMeta.req} rekod permohonan). Bagi menjaga integriti audit KEW.PS-3,
+                      item ini akan <strong>diarkibkan</strong> (disembunyikan daripada staf) dan boleh
+                      dipulihkan semula bila-bila masa.
+                    </>
+                  ) : (
+                    <>
+                      Item ini <strong>tiada sejarah transaksi atau permohonan</strong>. Item akan
+                      dipadam secara kekal daripada sistem.
+                    </>
+                  )}
+                </div>
+              )}
+
+              {deleteError && (
+                <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">
+                  {deleteError}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#5138a1]">
+                  {deleteHasHistory ? 'Sebab Pengarkiban *' : 'Sebab Padam (Pilihan)'}
+                </label>
+                <textarea
+                  rows={2}
+                  required={deleteHasHistory}
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder={
+                    deleteHasHistory
+                      ? 'Cth: Item tidak lagi dibekalkan / diganti model baharu...'
+                      : 'Cth: Item didaftarkan secara tersilap...'
+                  }
+                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-xs text-slate-800 focus:border-[#6d55b8] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletingItem || deleteHistoryLoading}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+                    deleteHasHistory
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  {deletingItem
+                    ? 'Memproses...'
+                    : deleteHasHistory
+                    ? 'Arkibkan Item'
+                    : 'Padam Kekal'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
       </>
     );
@@ -321,13 +524,13 @@ export default function KadStokPage({
         </div>
       )}
 
-      {/* Active / All / Inactive Status Filter Chips */}
+      {/* Active / All / Archived Status Filter Chips */}
       <div className="flex flex-wrap items-center gap-2">
         {(
           [
             { id: 'ACTIVE', label: `Aktif (${items.length})` },
             { id: 'ALL', label: `Semua Item (${items.length + inactiveItems.length})` },
-            { id: 'INACTIVE', label: `Tidak Aktif (${inactiveItems.length})` },
+            { id: 'INACTIVE', label: `Lihat Item Arkib (${inactiveItems.length})` },
           ] as const
         ).map((chip) => (
           <button
@@ -411,9 +614,32 @@ export default function KadStokPage({
       ) : (
         <>
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {pagedItems.map((item) => (
-              <ItemCard key={item.no_kod} item={item} onSelect={setSelectedItem} />
-            ))}
+            {pagedItems.map((item) => {
+              const isItemArchived = archivedIdSet.has(String(item.id));
+              const archivedMeta = isItemArchived
+                ? inactiveItems.find((x) => String(x.id) === String(item.id))
+                : null;
+              return (
+                <div key={item.no_kod} className="flex flex-col gap-1.5">
+                  <ItemCard item={item} onSelect={setSelectedItem} />
+                  {isItemArchived && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11px]">
+                      <span className="truncate font-medium text-amber-900" title={archivedMeta?.archived_reason || 'Diarkibkan'}>
+                        Arkib{archivedMeta?.archived_reason ? `: ${archivedMeta.archived_reason}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={restoringId === item.id}
+                        onClick={() => handleRestoreItem(item)}
+                        className="shrink-0 cursor-pointer rounded-lg bg-[#5138a1] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#432b85] disabled:opacity-50"
+                      >
+                        {restoringId === item.id ? 'Memulih...' : 'Pulihkan'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
           {totalPages > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#ede9fe] bg-white px-4 py-3 text-xs text-slate-600 shadow-sm">

@@ -40,6 +40,8 @@ export type CatalogItem = {
   search_keywords?: string | null;
 };
 
+export type ModelLabel = 'Model Lama' | 'Model Baru';
+
 export type CartLine = {
   item_id: number;
   item_code: string | null;
@@ -48,7 +50,13 @@ export type CartLine = {
   current_stock: number;
   qty: number;
   note: string;
+  model_label?: ModelLabel;
+  model_stock?: number;
 };
+
+export function cartLineKey(itemId: number, modelLabel?: ModelLabel): string {
+  return `${itemId}::${modelLabel ?? 'Model Lama'}`;
+}
 
 export type RequestLine = {
   id: number;

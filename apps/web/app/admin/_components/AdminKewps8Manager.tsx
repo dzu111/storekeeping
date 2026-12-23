@@ -20,11 +20,22 @@ type ItemInfo = {
   current_stock?: number | null;
 };
 
+type ModelLabel = 'Model Lama' | 'Model Baru';
+type ModelBatchInfo = {
+  item_id: number;
+  model_label: ModelLabel;
+  qty_remaining: number;
+  next_unit_price: number;
+  batch_count: number;
+};
+
 type RequestLine = {
   id: number;
+  item_id?: number;
   qty_requested: number;
   qty_approved: number | null;
   qty_received: number | null;
+  model_label?: ModelLabel | null;
   note_requester?: string | null;
   note_officer?: string | null;
   note_receipt?: string | null;
@@ -67,6 +78,7 @@ type ActivityLogRow = {
 
 type OverrideApproveLine = {
   id: number;
+  item_id: number;
   code: string;
   name: string;
   unit: string;
@@ -75,6 +87,9 @@ type OverrideApproveLine = {
   max: number;
   approved: number;
   note: string;
+  requestedModel: ModelLabel;
+  selectedModel: ModelLabel;
+  modelOverrideReason: string;
 };
 
 const one = <T,>(v: T | T[] | null | undefined): T | null =>
@@ -267,6 +282,7 @@ export default function AdminKewps8Manager({
   const [officerOverrideReq, setOfficerOverrideReq] = useState<RequestRecord | null>(null);
   const [officerOverrideMode, setOfficerOverrideMode] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [officerOverrideLines, setOfficerOverrideLines] = useState<OverrideApproveLine[]>([]);
+  const [officerOverrideBatches, setOfficerOverrideBatches] = useState<Map<number, ModelBatchInfo[]>>(new Map());
   const [officerOverrideReason, setOfficerOverrideReason] = useState('');
   const [officerOverrideError, setOfficerOverrideError] = useState('');
   const [savingOfficerOverride, setSavingOfficerOverride] = useState(false);
@@ -321,9 +337,11 @@ export default function AdminKewps8Manager({
           departments(name, department_code),
           request_items(
             id,
+            item_id,
             qty_requested,
             qty_approved,
             qty_received,
+            model_label,
             note_requester,
             note_officer,
             note_receipt,
@@ -600,8 +618,10 @@ export default function AdminKewps8Manager({
       const info = one(line.items);
       const stock = typeof info?.current_stock === 'number' ? info.current_stock : line.qty_requested;
       const max = Math.max(0, Math.min(line.qty_requested, stock));
+      const reqModel: ModelLabel = line.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama';
       return {
         id: line.id,
+        item_id: line.item_id ?? 0,
         code: info?.item_code || '-',
         name: info?.name || 'Item tidak dijumpai',
         unit: info?.unit || '',
@@ -610,13 +630,52 @@ export default function AdminKewps8Manager({
         max,
         approved: max,
         note: '',
+        requestedModel: reqModel,
+        selectedModel: reqModel,
+        modelOverrideReason: '',
       };
     });
     setOfficerOverrideLines(mapped);
+    setOfficerOverrideBatches(new Map());
     setOfficerOverrideMode('APPROVE');
     setOfficerOverrideReason('');
     setOfficerOverrideError('');
     setOfficerOverrideReq(req);
+
+    const itemIds = Array.from(new Set(mapped.map((m) => m.item_id).filter((x) => x > 0)));
+    if (itemIds.length > 0) {
+      createClient()
+        .rpc('get_item_model_batches_for_officer', { p_item_ids: itemIds })
+        .then(({ data }) => {
+          if (!data) return;
+          const bMap = new Map<number, ModelBatchInfo[]>();
+          for (const b of data as ModelBatchInfo[]) {
+            const arr = bMap.get(b.item_id) ?? [];
+            arr.push(b);
+            bMap.set(b.item_id, arr);
+          }
+          setOfficerOverrideBatches(bMap);
+        });
+    }
+  };
+
+  const setOverrideLineModel = (lineId: number, model: ModelLabel) => {
+    setOfficerOverrideLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== lineId) return l;
+        const batches = officerOverrideBatches.get(l.item_id) ?? [];
+        const b = batches.find((x) => x.model_label === model);
+        const mStock = b ? b.qty_remaining : l.stock;
+        const nextMax = Math.max(0, Math.min(l.requested, mStock));
+        return { ...l, selectedModel: model, max: nextMax, approved: Math.min(l.approved, nextMax) };
+      })
+    );
+  };
+
+  const setOverrideLineModelReason = (lineId: number, reason: string) => {
+    setOfficerOverrideLines((prev) =>
+      prev.map((l) => (l.id === lineId ? { ...l, modelOverrideReason: reason } : l))
+    );
   };
 
   const setOverrideLineQty = (lineId: number, nextQty: number) => {
@@ -664,6 +723,8 @@ export default function AdminKewps8Manager({
           id: l.id,
           qty: l.approved,
           note: l.note.trim(),
+          model_label: l.selectedModel,
+          model_override_reason: l.modelOverrideReason.trim() || undefined,
         })),
         p_reason: reason,
       });
@@ -1465,6 +1526,9 @@ export default function AdminKewps8Manager({
                   <div className="space-y-2.5">
                     {officerOverrideLines.map((line) => {
                       const isReduced = line.approved < line.requested;
+                      const batches = officerOverrideBatches.get(line.item_id) ?? [];
+                      const hasMultipleModels = batches.length > 1;
+                      const modelChanged = line.selectedModel !== line.requestedModel;
                       return (
                         <div
                           key={line.id}
@@ -1479,11 +1543,57 @@ export default function AdminKewps8Manager({
                                 {line.name}
                               </p>
                               <p className="mt-0.5 text-[11px] text-slate-500">
-                                Dimohon: <strong>{line.requested}</strong> {line.unit} · Baki stok semasa:{' '}
+                                Dimohon: <strong>{line.requested}</strong> {line.unit} · Model:{' '}
+                                <strong className="text-[#5138a1]">{line.requestedModel}</strong> · Baki stok semasa:{' '}
                                 <strong className={line.stock < line.requested ? 'text-rose-600' : 'text-slate-700'}>
                                   {line.stock}
                                 </strong>
                               </p>
+                              {batches.length > 0 && (
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  {batches.map((b) => (
+                                    <span
+                                      key={b.model_label}
+                                      className="rounded-md border border-[#e9d5ff] bg-white px-2 py-0.5 font-semibold text-slate-700"
+                                    >
+                                      {b.model_label}: {b.qty_remaining} · RM {Number(b.next_unit_price).toFixed(2)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {hasMultipleModels && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] font-bold text-slate-500">Tukar Model:</span>
+                                  {(['Model Lama', 'Model Baru'] as const).map((m) => {
+                                    const b = batches.find((x) => x.model_label === m);
+                                    return (
+                                      <button
+                                        key={m}
+                                        type="button"
+                                        disabled={savingOfficerOverride || !b || b.qty_remaining <= 0}
+                                        onClick={() => setOverrideLineModel(line.id, m)}
+                                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition ${
+                                          line.selectedModel === m
+                                            ? 'border-[#5138a1] bg-[#5138a1] text-white'
+                                            : 'border-slate-200 bg-white text-[#5138a1] hover:bg-[#f5f3ff]'
+                                        } disabled:opacity-40`}
+                                      >
+                                        {m}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {modelChanged && (
+                                <input
+                                  type="text"
+                                  value={line.modelOverrideReason}
+                                  disabled={savingOfficerOverride}
+                                  onChange={(e) => setOverrideLineModelReason(line.id, e.target.value)}
+                                  placeholder="Sebab tukar model (pilihan — guna Sebab Override jika kosong)"
+                                  className="mt-1.5 w-full rounded-lg border border-amber-300 bg-amber-50/50 px-2.5 py-1 text-[11px] text-[#5138a1] outline-none"
+                                />
+                              )}
                             </div>
 
                             <div className="flex shrink-0 items-center gap-2">

@@ -42,6 +42,9 @@ const AdminAnalyticsDashboard = dynamic(() => import('./AdminAnalyticsDashboard'
 const MetabaseEmbed = dynamic(() => import('./MetabaseEmbed'), {
   loading: () => <TabPanelSkeleton />,
 });
+const AdminAuditLogPanel = dynamic(() => import('./AdminAuditLogPanel'), {
+  loading: () => <TabPanelSkeleton />,
+});
 
 export type AdminTab =
   | 'OVERVIEW'
@@ -52,6 +55,7 @@ export type AdminTab =
   | 'PENERIMAAN'
   | 'KELUARAN'
   | 'USERS'
+  | 'AUDIT_LOGS'
   | 'SETTINGS';
 
 export type AdminStats = {
@@ -127,6 +131,11 @@ const Icons = {
   users: (
     <svg {...iconProps}>
       <path d="M17 20h5v-2a4 4 0 00-4-4h-1m-4 6H2v-2a4 4 0 014-4h7a4 4 0 014 4v2zM9 10a4 4 0 100-8 4 4 0 000 8zm8-1a3 3 0 100-6 3 3 0 000 6z" />
+    </svg>
+  ),
+  audit: (
+    <svg {...iconProps}>
+      <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
     </svg>
   ),
   settings: (
@@ -397,6 +406,7 @@ export default function AdminShellClient({
           icon: Icons.users,
           badge: stats.totalUsers > 0 ? stats.totalUsers : undefined,
         },
+        { id: 'AUDIT_LOGS', label: 'Log Audit', icon: Icons.audit },
         { id: 'SETTINGS', label: 'Tetapan Sistem', icon: Icons.settings },
       ],
     },
@@ -825,6 +835,8 @@ export default function AdminShellClient({
           )}
 
           {activeTab === 'USERS' && adminId && <AdminUserManager currentAdminId={adminId} />}
+
+          {activeTab === 'AUDIT_LOGS' && <AdminAuditLogPanel />}
 
           {activeTab === 'SETTINGS' && adminId && <AdminSettingsPanel adminId={adminId} />}
         </div>

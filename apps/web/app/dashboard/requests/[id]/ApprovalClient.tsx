@@ -8,12 +8,22 @@ import { createClient } from '../../../../lib/supabase/client';
 const glass =
   'rounded-[32px] border border-[#e9d5ff]/80 bg-[#f5f3ff]/75 backdrop-blur-xl shadow-[0_10px_40px_-10px_rgba(39,76,119,0.20)]';
 
+type ModelLabel = 'Model Lama' | 'Model Baru';
+type ModelBatchInfo = {
+  item_id: number;
+  model_label: ModelLabel;
+  qty_remaining: number;
+  next_unit_price: number;
+  batch_count: number;
+};
+
 type ItemInfo = { name: string; item_code: string; current_stock: number; unit: string };
 type Row = {
   id: number;
   item_id: number;
   qty_requested: number;
   qty_approved: number;
+  model_label?: ModelLabel | null;
   note_officer?: string | null;
   qty_received?: number | null;
   note_receipt?: string | null;
@@ -43,6 +53,24 @@ export default function ApprovalClient({
   // is stamped on the form together with the date and time of approval.
   const [signature, setSignature] = useState<string | null | undefined>(undefined); // undefined = loading
   const [signerName, setSignerName] = useState('');
+  const [modelBatches, setModelBatches] = useState<Map<number, ModelBatchInfo[]>>(new Map());
+
+  useEffect(() => {
+    const ids = Array.from(new Set((initialItems as Row[]).map((r) => r.item_id).filter(Boolean)));
+    if (ids.length === 0) return;
+    createClient()
+      .rpc('get_item_model_batches_for_officer', { p_item_ids: ids })
+      .then(({ data }) => {
+        if (!data) return;
+        const map = new Map<number, ModelBatchInfo[]>();
+        for (const b of data as ModelBatchInfo[]) {
+          const arr = map.get(b.item_id) ?? [];
+          arr.push(b);
+          map.set(b.item_id, arr);
+        }
+        setModelBatches(map);
+      });
+  }, [initialItems]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -67,6 +95,7 @@ export default function ApprovalClient({
       const info = Array.isArray(r.items) ? r.items[0] : r.items;
       const stock = info?.current_stock ?? 0;
       const max = Math.min(r.qty_requested, stock);
+      const reqModel: ModelLabel = r.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama';
       return {
         id: r.id,
         item_id: r.item_id,
@@ -81,6 +110,9 @@ export default function ApprovalClient({
         note: r.note_officer ?? '',
         received: r.qty_received ?? 0,
         noteReceipt: r.note_receipt ?? '',
+        requestedModel: reqModel,
+        selectedModel: reqModel,
+        modelOverrideReason: '',
       };
     })
   );
@@ -90,6 +122,26 @@ export default function ApprovalClient({
 
   const setNote = (id: number, note: string) =>
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, note } : r)));
+
+  const setRowModel = (id: number, model: ModelLabel) =>
+    setRows((rs) =>
+      rs.map((r) => {
+        if (r.id !== id) return r;
+        const batches = modelBatches.get(r.item_id) ?? [];
+        const mInfo = batches.find((b) => b.model_label === model);
+        const modelStock = mInfo ? mInfo.qty_remaining : r.stock;
+        const nextMax = Math.min(r.requested, modelStock);
+        return {
+          ...r,
+          selectedModel: model,
+          max: nextMax,
+          approved: Math.min(r.approved, nextMax),
+        };
+      })
+    );
+
+  const setModelOverrideReason = (id: number, reason: string) =>
+    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, modelOverrideReason: reason } : r)));
 
   const totalApproved = rows.reduce((s, r) => s + r.approved, 0);
   const totalRequested = rows.reduce((s, r) => s + r.requested, 0);
@@ -114,11 +166,24 @@ export default function ApprovalClient({
       setError(`Sila isi catatan bagi "${missing.name}" kerana kuantiti dikurangkan.`);
       return;
     }
+    const missingModelReason = rows.find(
+      (r) => r.selectedModel !== r.requestedModel && !r.modelOverrideReason.trim()
+    );
+    if (missingModelReason) {
+      setError(`Sila nyatakan sebab pertukaran model bagi "${missingModelReason.name}".`);
+      return;
+    }
     setLoading(true);
     const res = await processRequest(
       requestId,
       'Approved',
-      rows.map((r) => ({ id: r.id, approved_qty: r.approved, note: r.note }))
+      rows.map((r) => ({
+        id: r.id,
+        approved_qty: r.approved,
+        note: r.note,
+        model_label: r.selectedModel,
+        model_override_reason: r.modelOverrideReason.trim() || undefined,
+      }))
     );
     if ('error' in res) {
       setError(res.error);
@@ -174,7 +239,12 @@ export default function ApprovalClient({
               </thead>
               <tbody className="divide-y divide-[#f5f3ff]">
                 {rows.map((r) => {
-                  const short = r.stock < r.requested;
+                  const batches = modelBatches.get(r.item_id) ?? [];
+                  const hasMultipleModels = batches.length > 1;
+                  const activeBatch = batches.find((b) => b.model_label === r.selectedModel);
+                  const effectiveStock = activeBatch ? activeBatch.qty_remaining : r.stock;
+                  const short = effectiveStock < r.requested;
+                  const modelChanged = r.selectedModel !== r.requestedModel;
                   return (
                     <tr key={r.id} className="transition-colors hover:bg-[#e9d5ff]/15">
                       <td className="py-4 pr-3">
@@ -182,9 +252,59 @@ export default function ApprovalClient({
                         <p className="text-xs text-[#6d55b8]">
                           {r.code} · Stok semasa {r.stock} {r.unit}
                         </p>
+                        {(hasMultipleModels || r.requestedModel === 'Model Baru') && (
+                          <div className="mt-1.5 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="rounded-md bg-[#f5f3ff] px-2 py-0.5 font-bold text-[#5138a1]">
+                                Dimohon: {r.requestedModel}
+                              </span>
+                              {batches.map((b) => (
+                                <span
+                                  key={b.model_label}
+                                  className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-semibold text-slate-600"
+                                >
+                                  {b.model_label}: {b.qty_remaining} · RM {Number(b.next_unit_price).toFixed(2)}
+                                </span>
+                              ))}
+                            </div>
+                            {!readOnly && hasMultipleModels && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] font-semibold text-slate-500">Keluarkan:</span>
+                                {(['Model Lama', 'Model Baru'] as const).map((m) => {
+                                  const mBatch = batches.find((b) => b.model_label === m);
+                                  const disabled = !mBatch || mBatch.qty_remaining <= 0;
+                                  return (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      disabled={loading || disabled}
+                                      onClick={() => setRowModel(r.id, m)}
+                                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition ${
+                                        r.selectedModel === m
+                                          ? 'border-[#5138a1] bg-[#5138a1] text-white'
+                                          : 'border-slate-200 bg-white text-[#5138a1] hover:bg-[#f5f3ff]'
+                                      } disabled:opacity-40`}
+                                    >
+                                      {m}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {!readOnly && modelChanged && (
+                              <input
+                                type="text"
+                                value={r.modelOverrideReason}
+                                onChange={(e) => setModelOverrideReason(r.id, e.target.value)}
+                                placeholder="Wajib: sebab tukar model..."
+                                className="w-full rounded-lg border border-amber-400 bg-amber-50/50 px-2.5 py-1 text-xs text-[#5138a1] focus:outline-none focus:ring-2 focus:ring-amber-400"
+                              />
+                            )}
+                          </div>
+                        )}
                         {!readOnly && short && (
                           <p className="mt-0.5 text-xs font-bold text-rose-600">
-                            {r.stock === 0 ? 'Stok habis' : `Stok hanya ${r.stock}`}
+                            {effectiveStock === 0 ? 'Stok habis' : `Stok ${r.selectedModel} hanya ${effectiveStock}`}
                           </p>
                         )}
                       </td>

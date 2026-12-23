@@ -14,12 +14,15 @@ type ItemOption = {
   is_active?: boolean | null;
 };
 
+type ModelLabel = 'Model Lama' | 'Model Baru';
+
 type ReceiptDraftRow = {
   rowKey: string;
   itemId: string;
   supplier: string;
   quantity: string;
   unitPrice: string;
+  modelLabel: ModelLabel;
 };
 
 const fmtMoney = (n: number) =>
@@ -31,6 +34,7 @@ const createEmptyRow = (defaultSupplier = ''): ReceiptDraftRow => ({
   supplier: defaultSupplier,
   quantity: '',
   unitPrice: '',
+  modelLabel: 'Model Lama',
 });
 
 // ---------------------------------------------------------------------------
@@ -331,7 +335,13 @@ export default function StockReceiptForm() {
       return;
     }
 
-    const payload: { item_id: number; supplier: string; quantity: number; unit_price: number }[] = [];
+    const payload: {
+      item_id: number;
+      supplier: string;
+      quantity: number;
+      unit_price: number;
+      model_label: ModelLabel;
+    }[] = [];
 
     for (let idx = 0; idx < filledRows.length; idx++) {
       const r = filledRows[idx];
@@ -370,6 +380,7 @@ export default function StockReceiptForm() {
         supplier,
         quantity: qty,
         unit_price: Number(price.toFixed(2)),
+        model_label: r.modelLabel,
       });
     }
 
@@ -472,19 +483,28 @@ export default function StockReceiptForm() {
           </div>
         )}
 
+        {/* Helper note for Model Lama vs Model Baru */}
+        <div className="rounded-xl border border-[#e9d5ff] bg-[#faf8ff] px-3.5 py-2.5 text-[11px] text-slate-600">
+          <strong className="text-[#5138a1]">Nota Model:</strong> Pilih{' '}
+          <strong className="text-[#5138a1]">Model Lama</strong> jika hanya harga berubah; pilih{' '}
+          <strong className="text-[#5138a1]">Model Baru</strong> jika versi/rekaan berbeza. FIFO
+          berjalan automatik di dalam setiap model.
+        </div>
+
         {/* Multi-Row Data Entry Table (responsive horizontal scroll on tablet/mobile) */}
         <div className="overflow-x-auto pb-24 rounded-2xl border border-[#e9d5ff]">
-          <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[920px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#e9d5ff] bg-[#f5f3ff] text-[11px] font-bold uppercase tracking-wider text-[#5138a1]">
                 <th className="w-10 rounded-tl-2xl px-3 py-3.5 text-center">#</th>
-                <th className="min-w-[300px] px-3 py-3.5">
+                <th className="min-w-[260px] px-3 py-3.5">
                   Cari &amp; Pilih Item ({items.length} Item)
                 </th>
-                <th className="min-w-[200px] px-3 py-3.5">Terima Daripada (Pembekal)</th>
-                <th className="w-28 px-3 py-3.5 text-center">Kuantiti</th>
-                <th className="w-36 px-3 py-3.5 text-right">Harga Seunit (RM)</th>
-                <th className="w-36 px-3 py-3.5 text-right">Jumlah (RM)</th>
+                <th className="min-w-[180px] px-3 py-3.5">Terima Daripada (Pembekal)</th>
+                <th className="w-40 px-3 py-3.5 text-center">Model</th>
+                <th className="w-24 px-3 py-3.5 text-center">Kuantiti</th>
+                <th className="w-32 px-3 py-3.5 text-right">Harga Seunit (RM)</th>
+                <th className="w-32 px-3 py-3.5 text-right">Jumlah (RM)</th>
                 <th className="w-12 rounded-tr-2xl px-3 py-3.5 text-center">Padam</th>
               </tr>
             </thead>
@@ -523,6 +543,27 @@ export default function StockReceiptForm() {
                         placeholder="Nama Pembekal"
                         className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold uppercase text-[#5138a1] placeholder:font-normal placeholder:normal-case focus:border-[#6d55b8] focus:outline-none"
                       />
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="inline-flex w-full rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] p-0.5">
+                        {(['Model Lama', 'Model Baru'] as const).map((m) => {
+                          const active = row.modelLabel === m;
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => updateDraftRow(row.rowKey, { modelLabel: m })}
+                              className={`flex-1 cursor-pointer rounded-lg px-2 py-1.5 text-[10px] font-bold transition ${
+                                active
+                                  ? 'bg-[#5138a1] text-white shadow-xs'
+                                  : 'text-[#5138a1] hover:bg-white/70'
+                              }`}
+                            >
+                              {m === 'Model Lama' ? 'Lama' : 'Baru'}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </td>
                     <td className="px-3 py-3">
                       <input
@@ -566,7 +607,7 @@ export default function StockReceiptForm() {
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-[#5138a1] bg-[#f5f3ff]/70">
-                <td colSpan={3} className="rounded-bl-2xl px-4 py-3.5">
+                <td colSpan={4} className="rounded-bl-2xl px-4 py-3.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
