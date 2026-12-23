@@ -78,12 +78,12 @@ type ItemRow = {
 type ClosingRow = {
   closing_year: number;
   item_id: number;
-  item_code: string;
+  kod: string;
   opening_qty: number;
   total_in: number;
   total_out: number;
   closing_qty: number;
-  closing_stock_value: number;
+  closing_fifo_value: number;
   closed_at: string;
 };
 
@@ -248,7 +248,7 @@ export default function AnnualClosingReport() {
 
         // Full-year locked snapshot
         if (frozen && quarterFilter === 'ALL') {
-          const frozenVal = Number(frozen.closing_stock_value ?? 0);
+          const frozenVal = Number(frozen.closing_fifo_value ?? 0);
           const effectiveVal =
             frozenVal === 0 && frozen.closing_qty > 0 && unitPrice > 0
               ? frozen.closing_qty * unitPrice

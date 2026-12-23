@@ -139,14 +139,19 @@ function shortLabel(text: string, max = 16): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+function getCurrentMytYearStr(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 4);
+}
+
 export default function AdminAnalyticsDashboard() {
+  const currentMytYearStr = useMemo(() => getCurrentMytYearStr(), []);
   const [bundle, setBundle] = useState<AnalyticsBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Global filters
-  const [tahunFilter, setTahunFilter] = useState<string>('2026');
+  const [tahunFilter, setTahunFilter] = useState<string>(() => getCurrentMytYearStr());
   const [sukuFilter, setSukuFilter] = useState<string>('Semua');
   const [almariFilter, setAlmariFilter] = useState<string>('Semua');
   const [jabatanFilter, setJabatanFilter] = useState<string>('Semua');
@@ -178,14 +183,15 @@ export default function AdminAnalyticsDashboard() {
       setBundle(parsed);
       hasLoadedRef.current = true;
 
-      // Default to 2026 if available, else latest year
+      // Default to current MYT year if it has data, else latest available year
       const years = Array.from(
         new Set([
           ...(parsed.monthly_flow ?? []).map((r) => Number(r.tahun)),
           ...(parsed.top_items ?? []).map((r) => Number(r.tahun)),
         ])
       ).filter((y) => Number.isFinite(y) && y > 2000);
-      if (years.length > 0 && !years.includes(2026)) {
+      const mytYrNum = Number(getCurrentMytYearStr());
+      if (years.length > 0 && !years.includes(mytYrNum)) {
         setTahunFilter(String(Math.max(...years)));
       }
     } catch (err: unknown) {
@@ -210,16 +216,16 @@ export default function AdminAnalyticsDashboard() {
   }, [almariFilter, slowSearch, slowSort]);
 
   const availableYears = useMemo(() => {
-    if (!bundle) return ['2026'];
+    if (!bundle) return [currentMytYearStr];
     const set = new Set<number>();
     bundle.monthly_flow.forEach((r) => set.add(Number(r.tahun)));
     bundle.top_items.forEach((r) => set.add(Number(r.tahun)));
     bundle.dept_consumption.forEach((r) => set.add(Number(r.tahun)));
-    if (set.size === 0) set.add(2026);
+    if (set.size === 0) set.add(Number(currentMytYearStr));
     return Array.from(set)
       .sort((a, b) => b - a)
       .map(String);
-  }, [bundle]);
+  }, [bundle, currentMytYearStr]);
 
   const availableAlmari = useMemo(() => {
     if (!bundle) return [];
@@ -236,7 +242,9 @@ export default function AdminAnalyticsDashboard() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [bundle]);
 
-  const defaultYear = availableYears.includes('2026') ? '2026' : (availableYears[0] ?? '2026');
+  const defaultYear = availableYears.includes(currentMytYearStr)
+    ? currentMytYearStr
+    : (availableYears[0] ?? currentMytYearStr);
   const hasActiveFilters =
     tahunFilter !== defaultYear ||
     sukuFilter !== 'Semua' ||

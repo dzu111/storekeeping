@@ -474,13 +474,17 @@ ORDER BY tarikh DESC, reference_no ASC;`,
     console.log(`\nUpdating existing dashboard #${dashboard.id}: "${DASHBOARD_NAME}"`);
   }
 
+  const currentMytYear = Number(
+    new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 4)
+  );
+
   const parameters = [
     {
       id: 'param_tahun',
       name: 'Tahun',
       slug: 'tahun',
       type: 'number/=',
-      default: [2026],
+      default: [currentMytYear],
     },
     {
       id: 'param_suku',

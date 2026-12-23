@@ -1416,7 +1416,7 @@ export default function AdminKewps8Manager({
                                 setBpsiInput(e.target.value);
                                 setBpsiError('');
                               }}
-                              placeholder="Contoh: BPSI/2026/00001"
+                              placeholder={`Contoh: BPSI/${currentMytYear}/00001`}
                               className="w-full rounded-xl border border-[#6d55b8] bg-white px-3.5 py-2.5 font-mono text-sm font-bold text-[#5138a1] outline-none focus:border-[#5138a1] focus:ring-2 focus:ring-[#e9d5ff]/50"
                             />
                           </div>
