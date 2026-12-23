@@ -4,6 +4,8 @@
 //   apps/web/lib/kewps8Html.ts     -> print page  (window.print())
 //   apps/mobile/lib/kewps8Html.ts  -> Print.printToFileAsync({ html })
 
+import { buildKewps8Filename } from './downloadFilenames';
+
 export type Kewps8Line = {
   name: string;
   code?: string | null;
@@ -109,10 +111,9 @@ export function buildKewps8Html(d: Kewps8Data): string {
   const approved = d.status === 'Approved' || d.status === 'Received';
   const received = d.status === 'Received';
 
-  const safeRef = (d.bpsi_no ?? '').trim().replace(/[^A-Za-z0-9_-]+/g, '-') || 'DRAF';
   const refDateObj = myt(d.received_at || d.approved_at || d.request_date) ?? new Date(Date.now() + 8 * 3600 * 1000);
   const isoDate = `${refDateObj.getUTCFullYear()}-${p2(refDateObj.getUTCMonth() + 1)}-${p2(refDateObj.getUTCDate())}`;
-  const docTitle = `KEW-PS-8_${safeRef}_${isoDate}`;
+  const docTitle = buildKewps8Filename(d.bpsi_no, isoDate);
 
   return `<!DOCTYPE html>
 <html lang="ms"><head><meta charset="utf-8" /><title>${esc(docTitle)}</title>

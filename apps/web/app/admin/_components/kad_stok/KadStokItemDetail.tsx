@@ -10,6 +10,13 @@ import {
   getStockStatus,
   StockItemSummary,
 } from '../../_lib/stockRegisterHelpers';
+import {
+  buildKewps3SingleHtml,
+  computeKewps3CardData,
+  printHtmlViaHiddenIframe,
+  type Kewps3TimelineFilter,
+  type Kewps3TimelineMode,
+} from '../../../../lib/kewps3Html';
 
 type ModelLabel = 'Model Lama' | 'Model Baru';
 
@@ -166,6 +173,27 @@ export function KadStokItemDetail({
   const [deleteError, setDeleteError] = useState('');
   const [deleteSaving, setDeleteSaving] = useState(false);
   const [txNotice, setTxNotice] = useState('');
+
+  // Formal KEW.PS-3 Print Modal state
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printMode, setPrintMode] = useState<Kewps3TimelineMode>('FULL_YEAR');
+  const [printQuarter, setPrintQuarter] = useState<1 | 2 | 3 | 4>(1);
+  const [printStartDate, setPrintStartDate] = useState(`${year}-01-01`);
+  const [printEndDate, setPrintEndDate] = useState(`${year}-12-31`);
+
+  const handlePrintKewps3 = () => {
+    const timeline: Kewps3TimelineFilter = {
+      mode: printMode,
+      year,
+      quarter: printQuarter,
+      startDate: printStartDate,
+      endDate: printEndDate,
+    };
+    const card = computeKewps3CardData(item, txs, timeline);
+    const html = buildKewps3SingleHtml(card, timeline);
+    setShowPrintModal(false);
+    printHtmlViaHiddenIframe(html);
+  };
 
   const loadTransactions = useCallback(async () => {
     const cached = txMemoryCache.get(cacheKey);
@@ -562,10 +590,15 @@ export function KadStokItemDetail({
           )}
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => {
+              setPrintMode('FULL_YEAR');
+              setPrintStartDate(`${year}-01-01`);
+              setPrintEndDate(`${year}-12-31`);
+              setShowPrintModal(true);
+            }}
             className="cursor-pointer rounded-xl bg-[#5138a1] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#432b85]"
           >
-            Cetak Kad
+            Cetak / Simpan PDF
           </button>
         </div>
       </div>
@@ -1149,6 +1182,134 @@ export function KadStokItemDetail({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal: Cetak / Simpan PDF KEW.PS-3 (dengan Penapis Tempoh) */}
+      {showPrintModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#5138a1]/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cetak Kad Kawalan Stok KEW.PS-3"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-[#ede9fe] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#5138a1]">
+                  Cetak / Simpan PDF KEW.PS-3
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {item.no_kod} — {item.perihal_stok}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(false)}
+                className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-[#5138a1]">
+                  Pilih Tempoh Cetakan
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] p-1">
+                  {(
+                    [
+                      { id: 'FULL_YEAR', label: `Tahun Penuh (${year})` },
+                      { id: 'QUARTER', label: 'Suku Tahun' },
+                      { id: 'DATE_RANGE', label: 'Julat Tarikh' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPrintMode(opt.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                        printMode === opt.id
+                          ? 'bg-[#5138a1] text-white shadow-xs'
+                          : 'text-[#5138a1] hover:bg-white/70'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {printMode === 'QUARTER' && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-[#5138a1]">
+                    Pilih Suku ({year})
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {([1, 2, 3, 4] as const).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => setPrintQuarter(q)}
+                        className={`cursor-pointer rounded-xl border py-2 text-xs font-bold transition ${
+                          printQuarter === q
+                            ? 'border-[#5138a1] bg-[#5138a1] text-white'
+                            : 'border-[#e9d5ff] bg-white text-[#5138a1] hover:bg-[#f5f3ff]'
+                        }`}
+                      >
+                        Suku {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {printMode === 'DATE_RANGE' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#5138a1]">Tarikh Mula</label>
+                    <input
+                      type="date"
+                      value={printStartDate}
+                      onChange={(e) => setPrintStartDate(e.target.value)}
+                      className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-xs font-semibold text-[#5138a1]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#5138a1]">Tarikh Tamat</label>
+                    <input
+                      type="date"
+                      value={printEndDate}
+                      onChange={(e) => setPrintEndDate(e.target.value)}
+                      className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-xs font-semibold text-[#5138a1]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                Petua: Nyah-tanda <strong>&lsquo;Headers and footers&rsquo;</strong> dalam tetingkap cetak jika tarikh/URL pelayar masih kelihatan.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(false)}
+                className="rounded-xl bg-[#f5f3ff] px-4 py-2 text-xs font-bold text-[#5138a1]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintKewps3}
+                className="cursor-pointer rounded-xl bg-[#5138a1] px-4 py-2 text-xs font-bold text-white hover:bg-[#432b85]"
+              >
+                Cetak / Simpan PDF KEW.PS-3
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

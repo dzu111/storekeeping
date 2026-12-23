@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { buildAnnualReportFilename } from '../../../lib/downloadFilenames';
 import { createClient } from '../../../lib/supabase/client';
 import { fetchAllPaged } from '../_lib/adminLookupCache';
 import {
@@ -424,7 +425,7 @@ export default function AnnualClosingReport() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MDR_${subView === 'STOCK_STATEMENT' ? 'Penyata_Stok' : 'Daftar_BPSI'}_${selectedYear}_${quarterFilter}.csv`;
+    a.download = `${buildAnnualReportFilename(subView, selectedYear, quarterFilter)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -514,7 +515,7 @@ export default function AnnualClosingReport() {
 
     win.document.write(`<!DOCTYPE html>
 <html lang="ms"><head><meta charset="utf-8" />
-<title>Penyata Stor Pusat MDR ${selectedYear}</title>
+<title>${escHtml(buildAnnualReportFilename(subView, selectedYear, quarterFilter))}</title>
 <style>
   @page { size: A4 landscape; margin: 12mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

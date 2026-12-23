@@ -3,7 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
 import { invalidateStockSummariesCache, useStockSummaries } from '../_hooks/useStockSummaries';
+import { fetchAllPaged, getCachedDepartments } from '../_lib/adminLookupCache';
 import { formatInt, StockItemSummary } from '../_lib/stockRegisterHelpers';
+import { buildKadStokCsvFilename } from '../../../lib/downloadFilenames';
+import {
+  buildKewps3BulkHtml,
+  computeKewps3CardData,
+  printHtmlViaHiddenIframe,
+  type Kewps3TimelineFilter,
+  type Kewps3TimelineMode,
+  type Kewps3TxInput,
+} from '../../../lib/kewps3Html';
 import { CatalogItemModal } from './kad_stok/CatalogItemModal';
 import { FilterBar } from './kad_stok/FilterBar';
 import { ItemCard, ItemCardSkeleton } from './kad_stok/ItemCard';
@@ -51,6 +61,17 @@ export default function KadStokPage({
   const [deleteError, setDeleteError] = useState('');
   const [deletingItem, setDeletingItem] = useState(false);
   const [restoringId, setRestoringId] = useState<string | number | null>(null);
+
+  // 1-Click Combined Bulk KEW.PS-3 Print Modal state
+  const [showBulkPrintModal, setShowBulkPrintModal] = useState(false);
+  const [bulkMode, setBulkMode] = useState<Kewps3TimelineMode>('FULL_YEAR');
+  const [bulkQuarter, setBulkQuarter] = useState<1 | 2 | 3 | 4>(1);
+  const [bulkStartDate, setBulkStartDate] = useState(`${selectedYear}-01-01`);
+  const [bulkEndDate, setBulkEndDate] = useState(`${selectedYear}-12-31`);
+  const [bulkOnlyMoved, setBulkOnlyMoved] = useState(true);
+  const [bulkPrinting, setBulkPrinting] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState('');
+  const [bulkError, setBulkError] = useState('');
 
   useEffect(() => {
     const mytYear = new Date(Date.now() + MYT_OFFSET_MS).getUTCFullYear();
@@ -198,9 +219,101 @@ export default function KadStokPage({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MDR_Daftar_Kad_Stok_${selectedYear}.csv`;
+    a.download = buildKadStokCsvFilename(selectedYear);
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleBulkPrintKewps3 = async () => {
+    setBulkError('');
+    setBulkPrinting(true);
+    setBulkProgress('Memuatkan rekod transaksi lejar...');
+    try {
+      const supabase = createClient();
+      const targetItems = items.filter(
+        (it) => selectedAlmari === 'Semua' || it.almari === selectedAlmari
+      );
+      if (targetItems.length === 0) {
+        setBulkError('Tiada item aktif dalam skop yang dipilih.');
+        setBulkPrinting(false);
+        setBulkProgress('');
+        return;
+      }
+
+      const [allTxs, deptList] = await Promise.all([
+        fetchAllPaged((from, to) =>
+          supabase
+            .from('inventory_transactions')
+            .select(
+              'id, item_id, transaction_type, quantity, unit_price, balance_after, supplier_name, remarks, reference_no, transaction_date, department_id, model_label'
+            )
+            .order('transaction_date', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+        getCachedDepartments(supabase),
+      ]);
+
+      const deptMap = new Map<any, string>();
+      for (const d of deptList) deptMap.set(d.id, d.name);
+
+      const txByItem = new Map<string, Kewps3TxInput[]>();
+      for (const t of allTxs as any[]) {
+        const key = String(t.item_id);
+        const arr = txByItem.get(key) ?? [];
+        arr.push({
+          id: t.id,
+          transaction_type: t.transaction_type,
+          quantity: Number(t.quantity ?? 0),
+          unit_price: Number(t.unit_price ?? 0),
+          balance_after: t.balance_after !== null ? Number(t.balance_after) : null,
+          supplier_name: t.supplier_name ?? null,
+          remarks: t.remarks ?? null,
+          reference_no: t.reference_no ?? null,
+          transaction_date: t.transaction_date,
+          department_name: deptMap.get(t.department_id) ?? null,
+          model_label: t.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
+        });
+        txByItem.set(key, arr);
+      }
+
+      const timeline: Kewps3TimelineFilter = {
+        mode: bulkMode,
+        year: selectedYear,
+        quarter: bulkQuarter,
+        startDate: bulkStartDate,
+        endDate: bulkEndDate,
+      };
+
+      const computed = targetItems.map((it) =>
+        computeKewps3CardData(it, txByItem.get(String(it.id)) ?? [], timeline)
+      );
+      const cardsToPrint = bulkOnlyMoved
+        ? computed.filter((c) => c.hasMovement)
+        : computed;
+
+      if (cardsToPrint.length === 0) {
+        setBulkError(
+          'Tiada item mempunyai pergerakan dalam tempoh yang dipilih. Pilih "Semua item aktif" jika ingin mencetak semua kad.'
+        );
+        setBulkPrinting(false);
+        setBulkProgress('');
+        return;
+      }
+
+      setBulkProgress(`Menjana ${cardsToPrint.length} kad stok KEW.PS-3...`);
+      const html = buildKewps3BulkHtml(cardsToPrint, timeline, selectedAlmari);
+      setShowBulkPrintModal(false);
+      setBulkPrinting(false);
+      setBulkProgress('');
+      printHtmlViaHiddenIframe(html);
+    } catch (err: unknown) {
+      setBulkError(
+        err instanceof Error ? err.message : 'Gagal menjana cetakan gabungan KEW.PS-3.'
+      );
+      setBulkPrinting(false);
+      setBulkProgress('');
+    }
   };
 
   const openDeleteOrArchiveModal = async (target: StockItemSummary) => {
@@ -464,6 +577,22 @@ export default function KadStokPage({
 
           <button
             type="button"
+            onClick={() => {
+              setBulkMode('FULL_YEAR');
+              setBulkStartDate(`${selectedYear}-01-01`);
+              setBulkEndDate(`${selectedYear}-12-31`);
+              setBulkError('');
+              setBulkProgress('');
+              setShowBulkPrintModal(true);
+            }}
+            disabled={loading || error || items.length === 0}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#d8b4fe] bg-[#f5f3ff] px-3.5 py-2 text-xs font-bold text-[#5138a1] shadow-sm transition hover:bg-[#ede9fe] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span>Cetak Semua KEW.PS-3</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportClick}
             disabled={loading || error || filteredItems.length === 0}
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-[#5138a1] shadow-sm transition hover:bg-[#f5f3ff]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5138a1] disabled:cursor-not-allowed disabled:opacity-50"
@@ -679,6 +808,178 @@ export default function KadStokPage({
           onClose={() => setModalItemId(undefined)}
           onSaved={handleCatalogSaved}
         />
+      )}
+
+      {/* Modal: Cetak Semua KEW.PS-3 (1 PDF Gabungan) */}
+      {showBulkPrintModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#5138a1]/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cetak Semua KEW.PS-3"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-[#ede9fe] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#5138a1]">
+                  Cetak Semua KEW.PS-3 (PDF Gabungan)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Skop Almari: <strong>{selectedAlmari === 'Semua' ? 'Semua Almari' : selectedAlmari}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={bulkPrinting}
+                onClick={() => setShowBulkPrintModal(false)}
+                className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-[#5138a1]">
+                  1. Pilih Tempoh
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] p-1">
+                  {(
+                    [
+                      { id: 'FULL_YEAR', label: `Tahun Penuh (${selectedYear})` },
+                      { id: 'QUARTER', label: 'Suku Tahun' },
+                      { id: 'DATE_RANGE', label: 'Julat Tarikh' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={bulkPrinting}
+                      onClick={() => setBulkMode(opt.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                        bulkMode === opt.id
+                          ? 'bg-[#5138a1] text-white shadow-xs'
+                          : 'text-[#5138a1] hover:bg-white/70'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {bulkMode === 'QUARTER' && (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {([1, 2, 3, 4] as const).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={bulkPrinting}
+                      onClick={() => setBulkQuarter(q)}
+                      className={`cursor-pointer rounded-xl border py-2 text-xs font-bold transition ${
+                        bulkQuarter === q
+                          ? 'border-[#5138a1] bg-[#5138a1] text-white'
+                          : 'border-[#e9d5ff] bg-white text-[#5138a1] hover:bg-[#f5f3ff]'
+                      }`}
+                    >
+                      Suku {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {bulkMode === 'DATE_RANGE' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#5138a1]">Tarikh Mula</label>
+                    <input
+                      type="date"
+                      value={bulkStartDate}
+                      onChange={(e) => setBulkStartDate(e.target.value)}
+                      className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-xs font-semibold text-[#5138a1]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#5138a1]">Tarikh Tamat</label>
+                    <input
+                      type="date"
+                      value={bulkEndDate}
+                      onChange={(e) => setBulkEndDate(e.target.value)}
+                      className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-xs font-semibold text-[#5138a1]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-[#5138a1]">
+                  2. Skop Item
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkPrinting}
+                    onClick={() => setBulkOnlyMoved(true)}
+                    className={`cursor-pointer rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                      bulkOnlyMoved
+                        ? 'border-[#5138a1] bg-[#f5f3ff] text-[#5138a1]'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    Hanya item ada pergerakan
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkPrinting}
+                    onClick={() => setBulkOnlyMoved(false)}
+                    className={`cursor-pointer rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                      !bulkOnlyMoved
+                        ? 'border-[#5138a1] bg-[#f5f3ff] text-[#5138a1]'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    Semua item aktif ({items.length})
+                  </button>
+                </div>
+              </div>
+
+              {bulkProgress && (
+                <p className="rounded-xl border border-[#e9d5ff] bg-[#f5f3ff] px-3 py-2 text-xs font-bold text-[#5138a1]">
+                  {bulkProgress}
+                </p>
+              )}
+
+              {bulkError && (
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                  {bulkError}
+                </p>
+              )}
+
+              <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                Setiap kad stok bermula pada halaman A4 Landskap baharu dalam satu fail PDF gabungan. Nyah-tanda <strong>&lsquo;Headers and footers&rsquo;</strong> dalam tetingkap cetak jika tarikh/URL pelayar kelihatan.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={bulkPrinting}
+                onClick={() => setShowBulkPrintModal(false)}
+                className="rounded-xl bg-[#f5f3ff] px-4 py-2 text-xs font-bold text-[#5138a1]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={bulkPrinting}
+                onClick={handleBulkPrintKewps3}
+                className="cursor-pointer rounded-xl bg-[#5138a1] px-4 py-2 text-xs font-bold text-white hover:bg-[#432b85] disabled:opacity-50"
+              >
+                {bulkPrinting ? 'Menjana...' : 'Cetak / Simpan PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

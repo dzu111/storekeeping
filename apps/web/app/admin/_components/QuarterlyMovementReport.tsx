@@ -13,6 +13,8 @@ import {
   formatInt,
   sortAlmariNaturally,
 } from '../_lib/stockRegisterHelpers';
+import { buildMovementReportFilename } from '../../../lib/downloadFilenames';
+import { printHtmlViaHiddenIframe } from '../../../lib/kewps3Html';
 
 type ReportMode = 'PENERIMAAN' | 'KELUARAN';
 type QuarterIndex = 0 | 1 | 2 | 3;
@@ -171,7 +173,7 @@ export default function QuarterlyMovementReport({
   const [selectedQuarter, setSelectedQuarter] = useState<QuarterIndex>(initialMyt.quarter);
   const [selectedAlmari, setSelectedAlmari] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [onlyActiveMovement, setOnlyActiveMovement] = useState<boolean>(false);
+  const [showAllItems, setShowAllItems] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [exportingPdf, setExportingPdf] = useState<boolean>(false);
@@ -421,14 +423,10 @@ export default function QuarterlyMovementReport({
     }
   }, [almariList, selectedAlmari]);
 
-  const filteredRows = useMemo(() => {
+  const { scopeTotalCount, scopeMovedCount, filteredRows } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allRows.filter((row) => {
+    const scoped = allRows.filter((row) => {
       if (selectedAlmari !== 'Semua' && row.almari !== selectedAlmari) return false;
-      if (onlyActiveMovement) {
-        const hasMove = mode === 'PENERIMAAN' ? row.qInQty > 0 : row.qOutQty > 0;
-        if (!hasMove) return false;
-      }
       if (!q) return true;
       return (
         row.no_kod.toLowerCase().includes(q) ||
@@ -436,7 +434,15 @@ export default function QuarterlyMovementReport({
         row.kategori.toLowerCase().includes(q)
       );
     });
-  }, [allRows, selectedAlmari, onlyActiveMovement, mode, searchQuery]);
+    const moved = scoped.filter((row) =>
+      mode === 'PENERIMAAN' ? row.qInQty > 0 : row.qOutQty > 0
+    );
+    return {
+      scopeTotalCount: scoped.length,
+      scopeMovedCount: moved.length,
+      filteredRows: showAllItems ? scoped : moved,
+    };
+  }, [allRows, selectedAlmari, showAllItems, mode, searchQuery]);
 
   const totals = useMemo(() => {
     let sumCurrentQty = 0;
@@ -530,6 +536,14 @@ export default function QuarterlyMovementReport({
         30
       );
 
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      const summaryNote = showAllItems
+        ? `Menunjukkan semua ${formatInt(scopeTotalCount)} item aktif (${formatInt(scopeMovedCount)} mempunyai pergerakan dalam tempoh ini).`
+        : `Menunjukkan ${formatInt(scopeMovedCount)} daripada ${formatInt(scopeTotalCount)} item aktif yang mempunyai pergerakan dalam tempoh ini.`;
+      doc.text(summaryNote, 14, 34.5);
+
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(100, 116, 139);
@@ -585,7 +599,7 @@ export default function QuarterlyMovementReport({
         ];
 
         autoTable(doc, {
-          startY: 34,
+          startY: 38,
           head: head as any,
           body,
           foot,
@@ -651,7 +665,7 @@ export default function QuarterlyMovementReport({
         ];
 
         autoTable(doc, {
-          startY: 34,
+          startY: 38,
           head: head as any,
           body,
           foot,
@@ -697,11 +711,92 @@ export default function QuarterlyMovementReport({
       doc.text('Ketua Bahagian / Pegawai Pengawal Stor', pageWidth - 95, sigY + 23.5);
       doc.text('Jabatan Perbendaharaan, Majlis Daerah Raub', pageWidth - 95, sigY + 28);
 
-      const safeAlmari = almariTitle.replace(/\s+/g, '_');
-      doc.save(`MDR_Senarai_${mode}_${safeAlmari}_${selectedYear}_${activeQuarterMeta.code}.pdf`);
+      const customBaseName = buildMovementReportFilename(
+        mode,
+        `${selectedYear}-${activeQuarterMeta.code}`,
+        selectedAlmari
+      );
+      doc.save(`${customBaseName}.pdf`);
     } catch {
-      // Fallback to native A4 Landscape Print dialog if jspdf is not installed
-      window.print();
+      // Fallback: isolated A4 Landscape HTML print via hidden iframe (custom filename via <title>)
+      const escHtml = (v: unknown) =>
+        String(v ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      const customBaseName = buildMovementReportFilename(
+        mode,
+        `${selectedYear}-${activeQuarterMeta.code}`,
+        selectedAlmari
+      );
+      const isPenerimaan = mode === 'PENERIMAAN';
+      const summaryNote = showAllItems
+        ? `Menunjukkan semua ${formatInt(scopeTotalCount)} item aktif (${formatInt(scopeMovedCount)} mempunyai pergerakan dalam tempoh ini).`
+        : `Menunjukkan ${formatInt(scopeMovedCount)} daripada ${formatInt(scopeTotalCount)} item aktif yang mempunyai pergerakan dalam tempoh ini.`;
+      const rowsHtml = filteredRows
+        .map((r, i) =>
+          isPenerimaan
+            ? `<tr>
+                <td class="c">${i + 1}</td>
+                <td class="c bold">${escHtml(r.no_kod)}</td>
+                <td>${escHtml(r.perihal_stok)}</td>
+                <td class="r">${formatInt(r.currentLiveQty)}</td>
+                <td class="r">${formatInt(r.openingQuarterQty)}</td>
+                <td class="r">${r.bezaPenerimaan < 0 ? formatInt(Math.abs(r.bezaPenerimaan)) : '-'}</td>
+                <td class="r">${r.bezaPenerimaan > 0 ? formatInt(r.bezaPenerimaan) : '-'}</td>
+                <td class="r bold">${formatInt(r.qInQty)}</td>
+                <td class="r bold">${r.qInVal.toFixed(2)}</td>
+              </tr>`
+            : `<tr>
+                <td class="c">${i + 1}</td>
+                <td class="c bold">${escHtml(r.no_kod)}</td>
+                <td>${escHtml(r.perihal_stok)}</td>
+                <td class="r">${formatInt(r.openingQuarterQty)}</td>
+                <td class="r">${formatInt(r.qOutQty)}</td>
+                <td class="r">${formatInt(r.closingQuarterQty)}</td>
+                <td class="r">${r.closingQuarterVal.toFixed(2)}</td>
+                <td class="r bold">${formatInt(r.qOutQty)}</td>
+                <td class="r bold">${r.qOutVal.toFixed(2)}</td>
+              </tr>`
+        )
+        .join('');
+      const fallbackHtml = `<!DOCTYPE html><html lang="ms"><head><meta charset="utf-8" /><title>${escHtml(customBaseName)}</title>
+      <style>
+        @page { size: A4 landscape; margin: 10mm 12mm; }
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        body { font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; color: #111; margin: 0; }
+        h1 { margin: 0; font-size: 13pt; color: #1e293b; }
+        .sub { margin: 2px 0 6px; font-size: 8.5pt; color: #334155; }
+        table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+        thead { display: table-header-group; }
+        tfoot { display: table-row-group; }
+        tr { page-break-inside: avoid; }
+        th, td { border: 1px solid #64748b; padding: 3.5px 5px; }
+        th { background: #e2e8f0; font-weight: 700; text-align: center; font-size: 8pt; }
+        .c { text-align: center; } .r { text-align: right; font-variant-numeric: tabular-nums; } .bold { font-weight: 700; }
+        .tot td { background: #f1f5f9; font-weight: 700; border-top: 1.5px solid #1e293b; }
+      </style></head><body>
+        <h1>${isPenerimaan ? 'SENARAI PENERIMAAN STOK' : 'SENARAI KELUARAN STOK'}</h1>
+        <div class="sub">Jabatan Perbendaharaan, Majlis Daerah Raub · Almari: ${escHtml(almariTitle)} · ${escHtml(activeQuarterMeta.excelLabel)} (${escHtml(activeQuarterMeta.months)} ${selectedYear}) · Tarikh Cetakan: ${escHtml(todayStr)}</div>
+        <div class="sub"><i>${escHtml(summaryNote)}</i></div>
+        <table>
+          <thead><tr>
+            <th>BIL</th><th>NO. KOD</th><th>PERIHAL STOK</th>
+            ${isPenerimaan
+              ? `<th>BAKI SEMASA</th><th>BAKI AWAL ${activeQuarterMeta.code}</th><th>KURANG</th><th>LEBIH</th><th>KUANTITI TERIMA</th><th>NILAI (RM)</th>`
+              : `<th>STOK AWAL ${activeQuarterMeta.code}</th><th>BEZA (KELUAR)</th><th>BAKI AKHIR</th><th>NILAI BAKI (RM)</th><th>KUANTITI KELUAR</th><th>NILAI (RM)</th>`}
+          </tr></thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot><tr class="tot">
+            <td colspan="3" class="r">JUMLAH KESELURUHAN</td>
+            ${isPenerimaan
+              ? `<td class="r">${formatInt(totals.sumCurrentQty)}</td><td class="r">${formatInt(totals.sumOpeningQty)}</td><td></td><td></td><td class="r">${formatInt(totals.sumQInQty)}</td><td class="r">${totals.sumQInVal.toFixed(2)}</td>`
+              : `<td class="r">${formatInt(totals.sumOpeningQty)}</td><td class="r">${formatInt(totals.sumQOutQty)}</td><td class="r">${formatInt(totals.sumClosingQty)}</td><td class="r">${totals.sumClosingVal.toFixed(2)}</td><td class="r">${formatInt(totals.sumQOutQty)}</td><td class="r">${totals.sumQOutVal.toFixed(2)}</td>`}
+          </tr></tfoot>
+        </table>
+      </body></html>`;
+      printHtmlViaHiddenIframe(fallbackHtml);
     } finally {
       setExportingPdf(false);
     }
@@ -899,11 +994,11 @@ export default function QuarterlyMovementReport({
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#e9d5ff] bg-[#f5f3ff]/40 px-3 py-1.5 text-xs font-semibold text-[#5138a1]">
               <input
                 type="checkbox"
-                checked={onlyActiveMovement}
-                onChange={(e) => setOnlyActiveMovement(e.target.checked)}
+                checked={showAllItems}
+                onChange={(e) => setShowAllItems(e.target.checked)}
                 className="accent-[#5138a1]"
               />
-              <span>Hanya item ada transaksi {activeQuarterMeta.code}</span>
+              <span>Tunjuk semua item (termasuk tiada pergerakan)</span>
             </label>
 
             <input
@@ -1004,6 +1099,11 @@ export default function QuarterlyMovementReport({
                 {selectedAlmari === 'Semua' ? 'SEMUA ALMARI' : selectedAlmari}
               </strong>
             </p>
+            <p className="text-[11px] font-semibold text-[#6d55b8]">
+              {showAllItems
+                ? `Menunjukkan semua ${formatInt(scopeTotalCount)} item aktif (${formatInt(scopeMovedCount)} mempunyai pergerakan dalam tempoh ini).`
+                : `Menunjukkan ${formatInt(scopeMovedCount)} daripada ${formatInt(scopeTotalCount)} item aktif yang mempunyai pergerakan dalam tempoh ini.`}
+            </p>
           </div>
 
           <p className="text-[11px] text-slate-500 print:hidden">
@@ -1028,7 +1128,11 @@ export default function QuarterlyMovementReport({
           </div>
         ) : filteredRows.length === 0 ? (
           <div className="py-16 text-center text-xs text-slate-500">
-            Tiada rekod stok sepadan dengan penapis yang dipilih.
+            {!showAllItems && scopeTotalCount > 0
+              ? mode === 'PENERIMAAN'
+                ? 'Tiada penerimaan direkodkan dalam tempoh ini.'
+                : 'Tiada pengeluaran direkodkan dalam tempoh ini.'
+              : 'Tiada rekod stok sepadan dengan penapis yang dipilih.'}
           </div>
         ) : (
           <div className="overflow-x-auto">

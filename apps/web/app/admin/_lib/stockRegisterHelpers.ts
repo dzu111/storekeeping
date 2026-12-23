@@ -64,14 +64,14 @@ export function getStockStatus(item: Pick<StockItemSummary, 'baki_semasa' | 'par
 
 export function formatInt(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
-  return new Intl.NumberFormat('ms-MY', { maximumFractionDigits: 0 }).format(Math.round(Number(value)));
+  return new Intl.NumberFormat('en-MY', { maximumFractionDigits: 0 }).format(Math.round(Number(value)));
 }
 
 export function formatCurrencyRM(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
   return (
     'RM ' +
-    new Intl.NumberFormat('ms-MY', {
+    new Intl.NumberFormat('en-MY', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(Number(value))

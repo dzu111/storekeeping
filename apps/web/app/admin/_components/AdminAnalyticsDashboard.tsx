@@ -103,14 +103,14 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 function fmtRM(v: number): string {
-  return `RM ${Number(v || 0).toLocaleString('ms-MY', {
+  return `RM ${Number(v || 0).toLocaleString('en-MY', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
 
 function fmtInt(v: number): string {
-  return Math.round(Number(v || 0)).toLocaleString('ms-MY');
+  return Math.round(Number(v || 0)).toLocaleString('en-MY');
 }
 
 function fmtMytDateTime(iso: string | null): string {
