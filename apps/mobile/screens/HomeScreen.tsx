@@ -82,13 +82,16 @@ export default function HomeScreen({
           status,
           bpsi_no,
           remarks,
+          reject_reason,
           request_date,
           approved_at,
           received_at,
           has_discrepancy,
+          discrepancy_note,
           request_items (
             id,
             item_id,
+            model_label,
             qty_requested,
             qty_approved,
             qty_received,
@@ -428,11 +431,15 @@ export default function HomeScreen({
               const qtyRec = reqItem.qty_received;
               const itemName = reqItem.items?.name || 'Item tidak dijumpai';
               const itemUnit = reqItem.items?.unit || '';
+              const modelTag = reqItem.model_label === 'Model Baru' ? ' [Model Baru]' : '';
 
               return (
                 <View key={reqItem.id || index} style={styles.expandedItemBlock}>
                   <View style={styles.expandedItemRow}>
-                    <Text style={styles.expandedItemName}>• {itemName}</Text>
+                    <Text style={styles.expandedItemName}>
+                      • {itemName}
+                      {modelTag}
+                    </Text>
                     <View style={{ alignItems: 'flex-end' }}>
                       <Text style={styles.expandedItemQty}>
                         Mohon: {qtyReq} {itemUnit}
@@ -457,6 +464,18 @@ export default function HomeScreen({
                 </View>
               );
             })}
+
+            {item.status === 'Rejected' && item.reject_reason ? (
+              <Text style={[styles.expandedNote, { color: '#dc2626', marginTop: 6, fontWeight: '700' }]}>
+                Sebab Penolakan: {item.reject_reason}
+              </Text>
+            ) : null}
+
+            {item.has_discrepancy && item.discrepancy_note ? (
+              <Text style={[styles.expandedNote, { color: '#b45309', marginTop: 4, fontWeight: '600' }]}>
+                Perbezaan Penerimaan: {item.discrepancy_note}
+              </Text>
+            ) : null}
 
             {/* Pending -> Cancel Action inside expanded card */}
             {item.status === 'Pending' && (

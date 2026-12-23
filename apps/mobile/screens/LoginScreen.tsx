@@ -125,7 +125,7 @@ export default function LoginScreen({
     if (error) {
       setResetStep('EMAIL');
       setResetInfo('');
-      setResetError(error.message);
+      setResetError(mapSupabaseAuthError(error, 'reset'));
     } else {
       setResetInfo('Kod pemulihan telah dihantar ke e-mel anda. Masukkan kod tersebut di bawah.');
     }
@@ -149,7 +149,7 @@ export default function LoginScreen({
     setResetLoading(false);
 
     if (error) {
-      setResetError(error.message || 'Kod pemulihan tidak sah atau telah tamat tempoh.');
+      setResetError(mapSupabaseAuthError(error, 'reset'));
       return;
     }
 

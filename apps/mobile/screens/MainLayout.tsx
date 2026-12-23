@@ -270,65 +270,80 @@ export default function MainLayout() {
       return;
     }
 
-    const { data: liveItems, error } = await supabase
-      .from('items')
-      .select('id, item_code, name, current_stock, unit, is_active')
-      .in('id', itemIds);
+      const { data: liveItems, error } = await supabase
+        .from('items')
+        .select('id, item_code, name, current_stock, unit, is_active')
+        .in('id', itemIds);
 
-    if (error) {
-      Alert.alert('Ralat', `Gagal menyemak baki stok: ${error.message}`);
-      return;
-    }
-
-    const liveMap = new Map<number, any>((liveItems ?? []).map((it: any) => [it.id, it]));
-    const skipped: string[] = [];
-    const adjusted: string[] = [];
-    let addedCount = 0;
-
-    const nextCart = [...cart];
-
-    for (const ri of reqItems) {
-      const live = liveMap.get(ri.item_id);
-      const fallbackName = ri.items?.name || `Item #${ri.item_id}`;
-      if (!live || live.is_active === false || (live.current_stock ?? 0) <= 0) {
-        skipped.push(live?.name || fallbackName);
-        continue;
+      if (error) {
+        Alert.alert('Ralat', `Gagal menyemak baki stok: ${error.message}`);
+        return;
       }
 
-      const desiredQty = Math.max(1, ri.qty_requested ?? ri.qty_approved ?? 1);
-      const existingIdx = nextCart.findIndex((c) => c.item.id === live.id);
-      const existingQty = existingIdx >= 0 ? nextCart[existingIdx].quantity : 0;
-      const availableToAdd = Math.max(0, live.current_stock - existingQty);
-
-      if (availableToAdd <= 0) {
-        adjusted.push(`${live.name} (sudah mencapai baki maksimum dalam troli)`);
-        continue;
+      const { data: availRows } = await supabase.rpc('get_item_model_availability', {
+        p_item_ids: itemIds,
+      });
+      const availMap = new Map<string, number>();
+      for (const a of (availRows as ModelAvailability[]) ?? []) {
+        availMap.set(mobileCartKey(a.item_id, a.model_label), a.qty_remaining);
       }
 
-      const qtyToAdd = Math.min(desiredQty, availableToAdd);
-      if (qtyToAdd < desiredQty) {
-        adjusted.push(`${live.name} (dilaraskan ke ${existingQty + qtyToAdd}/${live.current_stock} ${live.unit || ''})`);
-      }
+      const liveMap = new Map<number, any>((liveItems ?? []).map((it: any) => [it.id, it]));
+      const skipped: string[] = [];
+      const adjusted: string[] = [];
+      let addedCount = 0;
 
-      const cleanNote = (ri.note_requester || '').trim();
-      if (existingIdx >= 0) {
-        nextCart[existingIdx] = {
-          ...nextCart[existingIdx],
-          item: live,
-          quantity: existingQty + qtyToAdd,
-          note: cleanNote || nextCart[existingIdx].note,
-        };
-      } else {
-        nextCart.push({
-          item: live,
-          quantity: qtyToAdd,
-          note: cleanNote,
-          model_label: (ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama') as ModelLabel,
-          model_stock: live.current_stock,
-        });
+      const nextCart = [...cart];
+
+      for (const ri of reqItems) {
+        const live = liveMap.get(ri.item_id);
+        const fallbackName = ri.items?.name || `Item #${ri.item_id}`;
+        const reqModel: ModelLabel = ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama';
+        const key = mobileCartKey(ri.item_id, reqModel);
+        const modelStock = availMap.has(key) ? (availMap.get(key) ?? 0) : (live?.current_stock ?? 0);
+
+        if (!live || live.is_active === false || (live.current_stock ?? 0) <= 0 || modelStock <= 0) {
+          skipped.push(live?.name || fallbackName);
+          continue;
+        }
+
+        const desiredQty = Math.max(1, ri.qty_requested ?? ri.qty_approved ?? 1);
+        const existingIdx = nextCart.findIndex(
+          (c) => mobileCartKey(c.item.id, c.model_label) === key
+        );
+        const existingQty = existingIdx >= 0 ? nextCart[existingIdx].quantity : 0;
+        const availableToAdd = Math.max(0, modelStock - existingQty);
+
+        if (availableToAdd <= 0) {
+          adjusted.push(`${live.name} (sudah mencapai baki maksimum dalam troli)`);
+          continue;
+        }
+
+        const qtyToAdd = Math.min(desiredQty, availableToAdd);
+        if (qtyToAdd < desiredQty) {
+          adjusted.push(`${live.name} (dilaraskan ke ${existingQty + qtyToAdd}/${modelStock} ${live.unit || ''})`);
+        }
+
+        const cleanNote = (ri.note_requester || '').trim();
+        if (existingIdx >= 0) {
+          nextCart[existingIdx] = {
+            ...nextCart[existingIdx],
+            item: live,
+            quantity: existingQty + qtyToAdd,
+            model_stock: modelStock,
+            note: cleanNote || nextCart[existingIdx].note,
+          };
+        } else {
+          nextCart.push({
+            item: live,
+            quantity: qtyToAdd,
+            note: cleanNote,
+            model_label: reqModel,
+            model_stock: modelStock,
+          });
+        }
+        addedCount += 1;
       }
-      addedCount += 1;
-    }
 
     if (addedCount === 0) {
       Alert.alert(
@@ -411,6 +426,30 @@ export default function MainLayout() {
     return (
       <SafeAreaView style={styles.inactiveContainer}>
         <ActivityIndicator size="large" color="#5138a1" />
+      </SafeAreaView>
+    );
+  }
+
+  if (userProfile && userProfile.is_active === false) {
+    return (
+      <SafeAreaView style={styles.inactiveContainer}>
+        <View style={styles.inactiveCard}>
+          <View style={styles.inactiveIconWrap}>
+            <Feather name="alert-triangle" size={32} color="#d97706" />
+          </View>
+          <Text style={styles.inactiveTitle}>Akaun Tidak Aktif</Text>
+          <Text style={styles.inactiveDesc}>
+            Akaun anda telah dinyahaktifkan oleh Pentadbir Sistem. Sila hubungi Unit Stor Jabatan Perbendaharaan untuk bantuan lanjut.
+          </Text>
+          <TouchableOpacity style={styles.inactiveRefreshBtn} onPress={fetchGlobalData} activeOpacity={0.7}>
+            <Feather name="refresh-cw" size={16} color="#5138a1" style={{ marginRight: 8 }} />
+            <Text style={styles.inactiveRefreshText}>Semak Semula Status</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.inactiveLogoutBtn} onPress={() => supabase.auth.signOut()} activeOpacity={0.7}>
+            <Feather name="log-out" size={16} color="#ffffff" style={{ marginRight: 8 }} />
+            <Text style={styles.inactiveLogoutText}>Log Keluar</Text>
+          </TouchableOpacity>
+        </View>
       </SafeAreaView>
     );
   }
