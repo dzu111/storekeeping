@@ -139,7 +139,7 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
         getCachedCabinets(supabase),
         isEdit
           ? supabase
-              .from('items')
+              .from('v_items_officer')
               .select(
                 'id, item_code, name, category_id, subcategory_id, cabinet_id, unit, unit_price, minimum_stock, current_stock, search_keywords, is_active, image_url'
               )
@@ -165,7 +165,12 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
           subcategory_id: it.subcategory_id ? String(it.subcategory_id) : '',
           cabinet_id: it.cabinet_id ? String(it.cabinet_id) : '',
           unit: it.unit ?? 'Unit',
-          unit_price: String(Number(it.unit_price ?? 0).toFixed(2)),
+          unit_price: (() => {
+            const n = Number(it.unit_price ?? 0);
+            const s = n.toFixed(4).replace(/\.?0+$/, '');
+            const dec = s.includes('.') ? s.split('.')[1].length : 0;
+            return dec < 2 ? n.toFixed(2) : s;
+          })(),
           minimum_stock: String(it.minimum_stock ?? 0),
           current_stock: String(it.current_stock ?? 0),
           opening_unit_price: '',
@@ -324,7 +329,14 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
 
       if (updErr) {
         setSubmitting(false);
-        setError(updErr.message);
+        const isDup =
+          updErr.code === '23505' ||
+          /duplicate|unique/i.test(updErr.message ?? '');
+        setError(
+          isDup
+            ? 'Kod stok ini sudah wujud dalam sistem. Sila guna kod stok lain.'
+            : updErr.message
+        );
         return;
       }
 
@@ -362,7 +374,13 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
     const newItemId = (rpcRes as { item_id?: number } | null)?.item_id;
     if (rpcErr || !newItemId) {
       setSubmitting(false);
-      setError(rpcErr?.message || 'Gagal mendaftar item baharu.');
+      const msg = rpcErr?.message ?? '';
+      const isDup = rpcErr?.code === '23505' || /duplicate|unique/i.test(msg);
+      setError(
+        isDup
+          ? 'Kod stok ini sudah wujud dalam sistem. Sila guna kod stok lain.'
+          : msg || 'Gagal mendaftar item baharu.'
+      );
       return;
     }
 
@@ -515,7 +533,7 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
                 <label className="mb-1 block text-xs font-bold text-[#5138a1]">Harga Seunit (RM)</label>
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min={0}
                   value={form.unit_price}
                   onChange={(e) => setForm({ ...form, unit_price: e.target.value })}
@@ -560,7 +578,7 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
                       </label>
                       <input
                         type="number"
-                        step="0.01"
+                        step="0.0001"
                         min={0}
                         value={form.opening_unit_price}
                         onChange={(e) => setForm({ ...form, opening_unit_price: e.target.value })}

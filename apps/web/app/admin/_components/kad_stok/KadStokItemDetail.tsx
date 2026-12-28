@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../../lib/supabase/client';
 import { invalidateStockSummariesCache } from '../../_hooks/useStockSummaries';
-import { getCachedDepartments } from '../../_lib/adminLookupCache';
+import { fetchAllPaged, getCachedDepartments } from '../../_lib/adminLookupCache';
 import {
   formatCurrencyRM,
   formatInt,
@@ -93,7 +93,7 @@ const QUARTER_STYLES = [
 
 function parseMytDateFast(iso: string) {
   const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return { year: 2026, quarter: 0, label: '—' };
+  if (Number.isNaN(ms)) return { year: new Date(Date.now() + MYT_OFFSET_MS).getUTCFullYear(), quarter: 0, label: '—' };
   const d = new Date(ms + MYT_OFFSET_MS);
   const year = d.getUTCFullYear();
   const month = d.getUTCMonth() + 1;
@@ -207,15 +207,18 @@ export function KadStokItemDetail({
     try {
       const supabase = createClient();
 
-      const [txRes, deptList] = await Promise.all([
-        supabase
-          .from('inventory_transactions')
-          .select(
-            'id, transaction_type, quantity, unit_price, balance_after, supplier_name, remarks, reference_no, transaction_date, department_id, model_label'
-          )
-          .eq('item_id', item.id)
-          .order('transaction_date', { ascending: true })
-          .order('id', { ascending: true }),
+      const [txRows, deptList] = await Promise.all([
+        fetchAllPaged((from, to) =>
+          supabase
+            .from('inventory_transactions')
+            .select(
+              'id, transaction_type, quantity, unit_price, balance_after, supplier_name, remarks, reference_no, transaction_date, department_id, model_label'
+            )
+            .eq('item_id', item.id)
+            .order('transaction_date', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
         cachedDeptMap ? Promise.resolve(null) : getCachedDepartments(supabase),
       ]);
 
@@ -225,7 +228,7 @@ export function KadStokItemDetail({
         cachedDeptMap = m;
       }
 
-      const mapped: LedgerRow[] = (txRes.data ?? []).map((t: any) => ({
+      const mapped: LedgerRow[] = (txRows ?? []).map((t: any) => ({
         id: t.id,
         transaction_type: t.transaction_type,
         quantity: Number(t.quantity ?? 0),
@@ -251,7 +254,10 @@ export function KadStokItemDetail({
   const openEditTxModal = (row: LedgerRow) => {
     setEditTx(row);
     setEditQty(String(row.quantity));
-    setEditPrice(String(Number(row.unit_price ?? 0).toFixed(2)));
+    const n = Number(row.unit_price ?? 0);
+    const s = n.toFixed(4).replace(/\.?0+$/, '');
+    const dec = s.includes('.') ? s.split('.')[1].length : 0;
+    setEditPrice(dec < 2 ? n.toFixed(2) : s);
     const d = new Date(Date.parse(row.transaction_date) + MYT_OFFSET_MS);
     setEditDate(
       !isNaN(d.getTime())
@@ -1107,7 +1113,7 @@ export function KadStokItemDetail({
                 <label className="mb-1 block text-xs font-bold text-[#5138a1]">Harga Seunit (RM) *</label>
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min={0}
                   required
                   value={editPrice}

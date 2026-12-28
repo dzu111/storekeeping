@@ -61,7 +61,13 @@ type StaffContextValue = {
   removeLine: (itemId: number, modelLabel?: ModelLabel) => void;
   clearCart: () => void;
   reorderItems: (
-    lines: { item_id: number; qty: number; note: string; fallbackName?: string }[]
+    lines: {
+      item_id: number;
+      qty: number;
+      note: string;
+      model_label?: ModelLabel;
+      fallbackName?: string;
+    }[]
   ) => Promise<{ added: number; skipped: string[]; adjusted: string[]; error?: string }>;
 };
 
@@ -274,23 +280,43 @@ export default function StaffProvider({
   }, []);
 
   const reorderItems = useCallback(
-    async (lines: { item_id: number; qty: number; note: string; fallbackName?: string }[]) => {
+    async (
+      lines: {
+        item_id: number;
+        qty: number;
+        note: string;
+        model_label?: ModelLabel;
+        fallbackName?: string;
+      }[]
+    ) => {
       const ids = Array.from(new Set(lines.map((l) => l.item_id).filter(Boolean)));
       if (ids.length === 0) {
         return { added: 0, skipped: [], adjusted: [], error: 'Tiada item dalam permohonan ini.' };
       }
 
-      const { data, error } = await createClient()
-        .from('items')
-        .select('id, item_code, name, unit, current_stock, is_active')
-        .in('id', ids);
+      const supabase = createClient();
+      const [itemsRes, availRes] = await Promise.all([
+        supabase
+          .from('items')
+          .select('id, item_code, name, unit, current_stock, is_active')
+          .in('id', ids),
+        supabase.rpc('get_item_model_availability', { p_item_ids: ids }),
+      ]);
 
-      if (error) {
-        return { added: 0, skipped: [], adjusted: [], error: `Gagal menyemak baki stok: ${error.message}` };
+      if (itemsRes.error) {
+        return { added: 0, skipped: [], adjusted: [], error: `Gagal menyemak baki stok: ${itemsRes.error.message}` };
+      }
+
+      const availOk = !availRes.error && Array.isArray(availRes.data);
+      const availMap = new Map<string, number>();
+      if (availOk) {
+        for (const a of availRes.data as { item_id: number; model_label: ModelLabel; qty_remaining: number }[]) {
+          availMap.set(cartLineKey(a.item_id, a.model_label), Number(a.qty_remaining ?? 0));
+        }
       }
 
       const liveMap = new Map<number, AddableItem & { is_active?: boolean }>(
-        ((data as (AddableItem & { is_active?: boolean })[]) ?? []).map((it) => [it.id, it])
+        ((itemsRes.data as (AddableItem & { is_active?: boolean })[]) ?? []).map((it) => [it.id, it])
       );
 
       const skipped: string[] = [];
@@ -300,25 +326,35 @@ export default function StaffProvider({
 
       for (const l of lines) {
         const live = liveMap.get(l.item_id);
-        const label = live?.name || l.fallbackName || `Item #${l.item_id}`;
-        if (!live || live.is_active === false || live.current_stock <= 0) {
+        const reqModel: ModelLabel = l.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama';
+        const key = cartLineKey(l.item_id, reqModel);
+        const modelStock = availOk
+          ? (availMap.get(key) ?? 0)
+          : (live?.current_stock ?? 0);
+        const label =
+          (live?.name || l.fallbackName || `Item #${l.item_id}`) +
+          (reqModel === 'Model Baru' ? ' [Model Baru]' : '');
+
+        if (!live || live.is_active === false || live.current_stock <= 0 || modelStock <= 0) {
           skipped.push(label);
           continue;
         }
 
         const desired = Math.max(1, l.qty || 1);
-        const existingIdx = nextCart.findIndex((c) => c.item_id === live.id);
+        const existingIdx = nextCart.findIndex(
+          (c) => cartLineKey(c.item_id, c.model_label) === key
+        );
         const existingQty = existingIdx >= 0 ? nextCart[existingIdx].qty : 0;
-        const availableToAdd = Math.max(0, live.current_stock - existingQty);
+        const availableToAdd = Math.max(0, modelStock - existingQty);
 
         if (availableToAdd <= 0) {
-          adjusted.push(`${live.name} (sudah mencapai baki maksimum dalam troli)`);
+          adjusted.push(`${label} (sudah mencapai baki maksimum dalam troli)`);
           continue;
         }
 
         const qtyToAdd = Math.min(desired, availableToAdd);
         if (qtyToAdd < desired) {
-          adjusted.push(`${live.name} (dilaraskan ke ${existingQty + qtyToAdd}/${live.current_stock} ${live.unit ?? ''})`);
+          adjusted.push(`${label} (dilaraskan ke ${existingQty + qtyToAdd}/${modelStock} ${live.unit ?? ''})`);
         }
 
         const cleanNote = (l.note || '').trim();
@@ -327,6 +363,8 @@ export default function StaffProvider({
             ...nextCart[existingIdx],
             qty: existingQty + qtyToAdd,
             current_stock: live.current_stock,
+            model_label: reqModel,
+            model_stock: modelStock,
             note: cleanNote || nextCart[existingIdx].note,
           };
         } else {
@@ -336,6 +374,8 @@ export default function StaffProvider({
             name: live.name,
             unit: live.unit,
             current_stock: live.current_stock,
+            model_label: reqModel,
+            model_stock: modelStock,
             qty: qtyToAdd,
             note: cleanNote,
           });

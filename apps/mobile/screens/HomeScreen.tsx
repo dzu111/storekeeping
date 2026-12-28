@@ -374,8 +374,17 @@ export default function HomeScreen({
 
   const renderRequest = ({ item }: { item: any }) => {
     const dateObj = new Date(item.request_date);
-    const formattedDate = dateObj.toLocaleDateString('ms-MY', { day: '2-digit', month: 'short', year: 'numeric' });
-    const formattedTime = dateObj.toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' });
+    const formattedDate = dateObj.toLocaleDateString('ms-MY', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const formattedTime = dateObj.toLocaleTimeString('ms-MY', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
     const itemCount = item.request_items ? item.request_items.length : 0;
     const isExpanded = expandedRequestId === item.id;
 

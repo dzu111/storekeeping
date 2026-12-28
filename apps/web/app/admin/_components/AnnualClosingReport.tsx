@@ -398,13 +398,17 @@ export default function AnnualClosingReport() {
 
   // CSV Export Handler
   const handleExportCsv = () => {
+    const csvCell = (val: unknown) => {
+      const s = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const lines: string[] = [];
     if (subView === 'STOCK_STATEMENT') {
       lines.push('KOD,Perihal Stok,Unit,Baki Awal,Terima,Keluar,Baki Akhir,Nilai Baki (RM)');
       for (const r of reportRows) {
-        const safeName = `"${r.item.name.replace(/"/g, '""')}"`;
         lines.push(
-          `${r.item.item_code},${safeName},${r.item.unit},${r.openingQty},${r.totalIn},${r.totalOut},${r.closingQty},${r.closingValue.toFixed(2)}`
+          `${csvCell(r.item.item_code)},${csvCell(r.item.name)},${csvCell(r.item.unit)},${r.openingQty},${r.totalIn},${r.totalOut},${r.closingQty},${r.closingValue.toFixed(2)}`
         );
       }
       lines.push(
@@ -416,7 +420,7 @@ export default function AnnualClosingReport() {
         const dept = Array.isArray(r.departments) ? r.departments[0] : r.departments;
         const reqUser = Array.isArray(r.requester) ? r.requester[0] : r.requester;
         lines.push(
-          `"${r.bpsi_no || 'BELUM DIISI'}",#${r.id},"${dept?.department_code || '-'}","${(dept?.name || '-').replace(/"/g, '""')}","${(reqUser?.full_name || '-').replace(/"/g, '""')}",${r.status},"${formatMytDate(r.request_date)}","${formatMytDate(r.received_at)}"`
+          `${csvCell(r.bpsi_no || 'BELUM DIISI')},#${r.id},${csvCell(dept?.department_code || '-')},${csvCell(dept?.name || '-')},${csvCell(reqUser?.full_name || '-')},${csvCell(r.status)},${csvCell(formatMytDate(r.request_date))},${csvCell(formatMytDate(r.received_at))}`
         );
       }
     }

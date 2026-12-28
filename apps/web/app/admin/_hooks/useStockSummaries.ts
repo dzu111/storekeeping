@@ -133,7 +133,7 @@ export function useStockSummaries(year: number) {
 
         const [itemsRes, catsData, cabsData, txRows, closingsRes] = await Promise.all([
           supabase
-            .from('items')
+            .from('v_items_officer')
             .select(
               'id, item_code, name, unit, current_stock, minimum_stock, unit_price, category_id, cabinet_id, is_active'
             )

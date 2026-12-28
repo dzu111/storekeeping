@@ -86,7 +86,7 @@ async function findSupabaseDatabase() {
         names.has('v_analytics_monthly_flow') &&
         names.has('v_analytics_stock_health') &&
         names.has('v_analytics_disposal_summary') &&
-        names.has('v_kewps3_ledger')
+        names.has('v_analytics_kps_opening')
       );
     };
     let ready = hasRequiredViews(meta);
@@ -215,6 +215,8 @@ async function main() {
   const fFlowAlmari = getFieldId(meta, 'v_analytics_monthly_flow', 'almari');
 
   const fHealthAlmari = getFieldId(meta, 'v_analytics_stock_health', 'almari');
+  const fKpsTahun = getOptionalFieldId(meta, 'v_analytics_kps_opening', 'tahun');
+  const fKpsAlmari = getOptionalFieldId(meta, 'v_analytics_kps_opening', 'almari');
   const fDisposalTahun = getOptionalFieldId(meta, 'v_analytics_disposal_summary', 'tahun');
 
   // 6 lean high-level management & TPS cards (fast tunnel load, zero pivot tables on native SQL)
@@ -258,7 +260,7 @@ ORDER BY tahun ASC, bulan ASC;`,
       key: 'kps_gauge',
       name: 'Anggaran Kadar Pusingan Stok (KPS)',
       description:
-        'Anggaran KPS = Pengeluaran Operasi Tahunan / Purata Nilai Stok ((Nilai Baki Awal + Nilai Stok FIFO Semasa) / 2). Tidak termasuk JUALAN SISA. Sasaran TPS lazim: >= 4.0 setahun.',
+        'Anggaran KPS = Pengeluaran Operasi Tahunan / Purata Nilai Stok ((Nilai Baki Awal + Nilai Stok FIFO Akhir) / 2). Tidak termasuk JUALAN SISA. Sasaran TPS lazim: >= 4.0 setahun.',
       display: 'scalar',
       databaseId: db.id,
       query: `WITH
@@ -269,27 +271,33 @@ ORDER BY tahun ASC, bulan ASC;`,
       [[AND {{tahun}}]]
       [[AND {{almari}}]]
   ),
-  opening_val AS (
-    SELECT COALESCE(SUM(terimaan_jumlah), 0) AS open_rm
-    FROM public.v_kewps3_ledger
-    WHERE is_opening = true
-  ),
-  closing_val AS (
-    SELECT COALESCE(SUM(nilai_stok_rm), 0) AS curr_rm
-    FROM public.v_analytics_stock_health
-    WHERE is_active = true
+  stock_vals AS (
+    SELECT
+      COALESCE(SUM(opening_rm), 0) AS open_rm,
+      COALESCE(SUM(closing_rm), 0) AS curr_rm
+    FROM public.v_analytics_kps_opening
+    WHERE 1=1
+      [[AND {{kps_tahun}}]]
+      [[AND {{kps_almari}}]]
   )
 SELECT
   ROUND(
-    outflow.ops_outflow_rm / NULLIF((opening_val.open_rm + closing_val.curr_rm) / 2.0, 0),
+    outflow.ops_outflow_rm / NULLIF((stock_vals.open_rm + stock_vals.curr_rm) / 2.0, 0),
     2
   ) AS "Anggaran KPS"
-FROM outflow, opening_val, closing_val;`,
+FROM outflow, stock_vals;`,
       templateTags: {
         tahun: makeFieldFilterTag('tahun', 'Tahun', fFlowTahun, 'number/='),
         almari: makeFieldFilterTag('almari', 'Almari', fFlowAlmari, 'string/='),
+        ...(fKpsTahun ? { kps_tahun: makeFieldFilterTag('kps_tahun', 'Tahun', fKpsTahun, 'number/=') } : {}),
+        ...(fKpsAlmari ? { kps_almari: makeFieldFilterTag('kps_almari', 'Almari', fKpsAlmari, 'string/=') } : {}),
       },
-      filterKeys: ['tahun', 'almari'],
+      filterKeys: [
+        'tahun',
+        'almari',
+        ...(fKpsTahun ? ['kps_tahun'] : []),
+        ...(fKpsAlmari ? ['kps_almari'] : []),
+      ],
       vizSettings: {
         'scalar.field': 'Anggaran KPS',
         'column_settings': {
@@ -304,7 +312,7 @@ FROM outflow, opening_val, closing_val;`,
       key: 'cum_spend',
       name: 'Perbelanjaan Terkumpul Tahunan',
       description:
-        'Garis perbelanjaan operasi terkumpul mengikut bulan (RM), diasingkan daripada JUALAN SISA (sasaran operasi FY 2026: ~RM 46,903.07).',
+        'Garis perbelanjaan operasi terkumpul mengikut bulan (RM), diasingkan daripada JUALAN SISA mengikut tahun yang dipilih.',
       display: 'line',
       databaseId: db.id,
       query: `SELECT
@@ -508,8 +516,10 @@ ORDER BY tarikh DESC, reference_no ASC;`,
 
   const paramIdByKey = {
     tahun: 'param_tahun',
+    kps_tahun: 'param_tahun',
     suku: 'param_suku',
     almari: 'param_almari',
+    kps_almari: 'param_almari',
     jabatan: 'param_jabatan',
   };
 

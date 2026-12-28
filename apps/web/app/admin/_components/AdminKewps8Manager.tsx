@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
 import { buildKewps8Html, type Kewps8Data } from '../../../lib/kewps8Html';
+import { triggerNotificationEmail } from '../../../lib/triggerNotificationEmail';
 
 type PipelineTab =
   | 'OFFICER_ACTION'
@@ -646,8 +647,8 @@ export default function AdminKewps8Manager({
     if (itemIds.length > 0) {
       createClient()
         .rpc('get_item_model_batches_for_officer', { p_item_ids: itemIds })
-        .then(({ data }) => {
-          if (!data) return;
+        .then(({ data, error: bErr }) => {
+          if (bErr || !data) return;
           const bMap = new Map<number, ModelBatchInfo[]>();
           for (const b of data as ModelBatchInfo[]) {
             const arr = bMap.get(b.item_id) ?? [];
@@ -655,6 +656,15 @@ export default function AdminKewps8Manager({
             bMap.set(b.item_id, arr);
           }
           setOfficerOverrideBatches(bMap);
+          setOfficerOverrideLines((prev) =>
+            prev.map((l) => {
+              const batches = bMap.get(l.item_id) ?? [];
+              const mInfo = batches.find((x) => x.model_label === l.selectedModel);
+              const mStock = mInfo ? mInfo.qty_remaining : 0;
+              const nextMax = Math.max(0, Math.min(l.requested, mStock));
+              return { ...l, max: nextMax, approved: Math.min(l.approved, nextMax) };
+            })
+          );
         });
     }
   };
@@ -736,6 +746,12 @@ export default function AdminKewps8Manager({
       }
 
       const idDone = officerOverrideReq.id;
+      triggerNotificationEmail({
+        event: 'request_processed',
+        requestId: idDone,
+        officerNote: reason,
+        wasEdited: officerOverrideLines.some((l) => l.approved < l.requested),
+      });
       setSavingOfficerOverride(false);
       setOfficerOverrideReq(null);
       setSelectedId(nextId);
@@ -753,6 +769,11 @@ export default function AdminKewps8Manager({
       }
 
       const idDone = officerOverrideReq.id;
+      triggerNotificationEmail({
+        event: 'request_processed',
+        requestId: idDone,
+        officerNote: reason,
+      });
       setSavingOfficerOverride(false);
       setOfficerOverrideReq(null);
       setSelectedId(nextId);
@@ -852,6 +873,10 @@ export default function AdminKewps8Manager({
     }
 
     const overriddenId = receiptOverrideReq.id;
+    triggerNotificationEmail({
+      event: 'receipt_confirmed',
+      requestId: overriddenId,
+    });
     setSavingReceiptOverride(false);
     setReceiptOverrideReq(null);
     setReceiptOverrideReason('');

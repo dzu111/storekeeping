@@ -291,7 +291,7 @@ const STATUS_BADGE_STYLE: Record<string, string> = {
 // Page
 // ---------------------------------------------------------------------------
 export default function SinglePageDashboard() {
-  const [currentMytYear, setCurrentMytYear] = useState<number>(2026);
+  const [currentMytYear, setCurrentMytYear] = useState<number>(() => getCurrentMytYear());
   useEffect(() => {
     setCurrentMytYear(getCurrentMytYear());
   }, []);

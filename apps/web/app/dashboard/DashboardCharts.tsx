@@ -20,6 +20,7 @@ import {
   YAxis,
 } from 'recharts';
 import { createClient } from '../../lib/supabase/client';
+import { fetchAllPaged } from '../admin/_lib/adminLookupCache';
 
 const one = <T,>(v: T | T[] | null | undefined): T | null =>
   Array.isArray(v) ? (v[0] ?? null) : (v ?? null);
@@ -120,29 +121,32 @@ export default function DashboardCharts({ refreshKey = 0 }: { refreshKey?: numbe
     setError('');
     const supabase = createClient();
 
-    const [reqRes, txRes] = await Promise.all([
-      supabase.from('requests').select('id, status').limit(5000),
-      supabase
-        .from('inventory_transactions')
-        .select('id, item_id, quantity, items(item_code, name)')
-        .lt('quantity', 0)
-        .limit(10000),
-    ]);
+    try {
+      const [reqRows, txRows] = await Promise.all([
+        fetchAllPaged<{ id: number; status: string }>((from, to) =>
+          supabase
+            .from('requests')
+            .select('id, status')
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+        fetchAllPaged<any>((from, to) =>
+          supabase
+            .from('inventory_transactions')
+            .select('id, item_id, quantity, items(item_code, name)')
+            .lt('quantity', 0)
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+      ]);
 
-    if (reqRes.error) {
-      setError(reqRes.error.message);
+      setRawRequests(reqRows);
+      setRawTxs(txRows);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Gagal memuatkan data carta.');
+    } finally {
       setLoading(false);
-      return;
     }
-    if (txRes.error) {
-      setError(txRes.error.message);
-      setLoading(false);
-      return;
-    }
-
-    setRawRequests((reqRes.data ?? []) as Array<{ id: number; status: string }>);
-    setRawTxs(txRes.data ?? []);
-    setLoading(false);
   }, []);
 
   useEffect(() => {

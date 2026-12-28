@@ -36,13 +36,19 @@ type KadStokPageProps = {
 const MYT_OFFSET_MS = 8 * 60 * 60 * 1000;
 const KAD_PAGE_SIZE = 24;
 
+function getCurrentMytYear(): number {
+  return new Date(Date.now() + MYT_OFFSET_MS).getUTCFullYear();
+}
+
 export default function KadStokPage({
   controlledYear,
   onExport,
   onCatalogChanged,
 }: KadStokPageProps) {
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-  const [selectedYear, setSelectedYear] = useState<number>(controlledYear ?? 2026);
+  const [currentYear, setCurrentYear] = useState<number>(() => getCurrentMytYear());
+  const [selectedYear, setSelectedYear] = useState<number>(
+    () => controlledYear ?? getCurrentMytYear()
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedAlmari, setSelectedAlmari] = useState<string>('Semua');
   const [statusFilter, setStatusFilter] = useState<ActiveStatusFilter>('ACTIVE');
@@ -89,7 +95,7 @@ export default function KadStokPage({
 
   const availableYears = useMemo(() => {
     const start = 2024;
-    const end = Math.max(currentYear, 2026);
+    const end = Math.max(currentYear, getCurrentMytYear());
     const list: number[] = [];
     for (let y = start; y <= end; y++) list.push(y);
     return list;
@@ -100,14 +106,12 @@ export default function KadStokPage({
   const loadInactiveItems = useCallback(async () => {
     const supabase = createClient();
     const { data } = await supabase
-      .from('items')
-      .select('id, item_code, name, unit, unit_price, current_stock, minimum_stock, archived_reason, archived_at, cabinets(name), categories(name)')
+      .from('v_items_officer')
+      .select('id, item_code, name, unit, unit_price, current_stock, minimum_stock, archived_reason, archived_at, cabinet_name, category_name')
       .eq('is_active', false)
       .order('item_code', { ascending: true });
 
     const mapped: ArchivedItemSummary[] = (data ?? []).map((row: any) => {
-      const cab = Array.isArray(row.cabinets) ? row.cabinets[0] : row.cabinets;
-      const cat = Array.isArray(row.categories) ? row.categories[0] : row.categories;
       const qty = Number(row.current_stock ?? 0);
       const price = Number(row.unit_price ?? 0);
       const min = Number(row.minimum_stock ?? 1);
@@ -115,8 +119,8 @@ export default function KadStokPage({
         id: row.id,
         no_kod: String(row.item_code ?? '').trim(),
         perihal_stok: String(row.name ?? '—').trim(),
-        almari: String(cab?.name ?? 'TIADA ALMARI').trim().toUpperCase(),
-        kategori: String(cat?.name ?? 'Umum').trim(),
+        almari: String(row.cabinet_name ?? 'TIADA ALMARI').trim().toUpperCase(),
+        kategori: String(row.category_name ?? 'Umum').trim(),
         unit: String(row.unit ?? 'UNIT').trim().toUpperCase(),
         harga_seunit: price,
         baki_semasa: qty,
@@ -198,7 +202,10 @@ export default function KadStokPage({
     const lines = [
       'No. Kod,Perihal Stok,Almari,Kategori,Unit,Harga Seunit (RM),Baki Semasa,Nilai Stok (RM),Paras Min,Paras Menokok,Paras Maks',
       ...filteredItems.map((it) => {
-        const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+        const esc = (v: string) => {
+          const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+          return `"${safe.replace(/"/g, '""')}"`;
+        };
         return [
           esc(it.no_kod),
           esc(it.perihal_stok),

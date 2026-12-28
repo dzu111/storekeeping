@@ -25,6 +25,14 @@ type ReceiptDraftRow = {
   modelLabel: ModelLabel;
 };
 
+function formatPriceInput(val: number | null | undefined): string {
+  const n = Number(val ?? 0);
+  if (!Number.isFinite(n)) return '0.00';
+  const s = n.toFixed(4).replace(/\.?0+$/, '');
+  const dec = s.includes('.') ? s.split('.')[1].length : 0;
+  return dec < 2 ? n.toFixed(2) : s;
+}
+
 const fmtMoney = (n: number) =>
   n.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -244,7 +252,7 @@ export default function StockReceiptForm() {
     const supabase = createClient();
 
     const { data } = await supabase
-      .from('items')
+      .from('v_items_officer')
       .select('id, item_code, name, unit, current_stock, unit_price, is_active')
       .neq('is_active', false)
       .order('item_code', { ascending: true })
@@ -273,7 +281,7 @@ export default function StockReceiptForm() {
         if (patch.itemId && !next.unitPrice) {
           const found = itemMap.get(Number(patch.itemId));
           if (found?.unit_price && Number(found.unit_price) > 0) {
-            next.unitPrice = String(Number(found.unit_price).toFixed(2));
+            next.unitPrice = formatPriceInput(found.unit_price);
           }
         }
         return next;
@@ -379,7 +387,7 @@ export default function StockReceiptForm() {
         item_id: Number(r.itemId),
         supplier,
         quantity: qty,
-        unit_price: Number(price.toFixed(2)),
+        unit_price: Number(price.toFixed(4)),
         model_label: r.modelLabel,
       });
     }
@@ -580,7 +588,7 @@ export default function StockReceiptForm() {
                       <input
                         type="number"
                         min={0}
-                        step="0.01"
+                        step="0.0001"
                         value={row.unitPrice}
                         onChange={(e) => updateDraftRow(row.rowKey, { unitPrice: e.target.value })}
                         placeholder="0.00"

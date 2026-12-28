@@ -61,6 +61,7 @@ export function cartLineKey(itemId: number, modelLabel?: ModelLabel): string {
 export type RequestLine = {
   id: number;
   item_id: number;
+  model_label?: ModelLabel | null;
   qty_requested: number | null;
   qty_approved: number | null;
   qty_received: number | null;
@@ -88,7 +89,7 @@ export const REQUEST_COLUMNS = `
   id, status, bpsi_no, remarks, request_date, approved_at, received_at,
   has_discrepancy, discrepancy_note, reject_reason,
   request_items (
-    id, item_id, qty_requested, qty_approved, qty_received,
+    id, item_id, model_label, qty_requested, qty_approved, qty_received,
     note_requester, note_officer, note_receipt,
     items (name, unit, item_code)
   )

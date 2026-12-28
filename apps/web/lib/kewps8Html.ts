@@ -9,6 +9,7 @@ import { buildKewps8Filename } from './downloadFilenames';
 export type Kewps8Line = {
   name: string;
   code?: string | null;
+  model_label?: string | null;
   qty_requested: number | null;
   note_requester?: string | null;
   stock_before?: number | null;
@@ -96,8 +97,8 @@ export function buildKewps8Html(d: Kewps8Data): string {
     const l = d.lines[i];
     rows.push(`
       <tr>
-        <td class="c">${i + 1}.</td>
-        <td class="name">${l ? esc(l.name) : ''}</td>
+        <td class="c">${l ? esc(l.code || `${i + 1}.`) : ''}</td>
+        <td class="name">${l ? esc(`${l.name}${l.model_label === 'Model Baru' ? ' [Model Baru]' : ''}`) : ''}</td>
         <td class="c">${l ? num(l.qty_requested) : ''}</td>
         <td class="note">${l ? esc(l.note_requester) : ''}</td>
         <td class="c thick-l">${l ? num(l.stock_before) : ''}</td>

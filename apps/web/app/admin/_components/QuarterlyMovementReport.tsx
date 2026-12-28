@@ -135,7 +135,7 @@ const QUARTERS: {
 function parseMytInfo(iso: string) {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) {
-    return { yr: 2026, qtr: 0 as QuarterIndex, dateLabel: '—' };
+    return { yr: new Date(Date.now() + MYT_OFFSET_MS).getUTCFullYear(), qtr: 0 as QuarterIndex, dateLabel: '—' };
   }
   const d = new Date(ms + MYT_OFFSET_MS);
   const yr = d.getUTCFullYear();
@@ -186,7 +186,7 @@ export default function QuarterlyMovementReport({
   const [inspectRow, setInspectRow] = useState<ItemReportRow | null>(null);
 
   const availableYears = useMemo(() => {
-    const end = Math.max(initialMyt.year, 2026);
+    const end = Math.max(initialMyt.year, new Date(Date.now() + MYT_OFFSET_MS).getUTCFullYear());
     const list: number[] = [];
     for (let y = 2024; y <= end; y++) list.push(y);
     return list;
@@ -200,7 +200,7 @@ export default function QuarterlyMovementReport({
 
       const [itemsRes, cabsData, catsData, deptsData, txRows] = await Promise.all([
         supabase
-          .from('items')
+          .from('v_items_officer')
           .select(
             'id, item_code, name, unit, current_stock, minimum_stock, unit_price, category_id, cabinet_id, is_active'
           )

@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
-import { invalidateAdminLookupCache } from '../_lib/adminLookupCache';
+import { fetchAllPaged, invalidateAdminLookupCache } from '../_lib/adminLookupCache';
 import { invalidateStockSummariesCache } from '../_hooks/useStockSummaries';
+import SignaturePad from '../../staf/_components/SignaturePad';
 
 type SettingsTab = 'PROFILE' | 'LOGS' | 'CLOSING' | 'SEQUENCES' | 'MASTER_DATA';
 type MasterDataTab = 'DEPARTMENTS' | 'CATEGORIES' | 'CABINETS';
@@ -61,6 +62,7 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
   const [fullName, setFullName] = useState('');
   const [jawatan, setJawatan] = useState('');
   const [notificationEmail, setNotificationEmail] = useState('');
+  const [signatureData, setSignatureData] = useState('');
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -106,7 +108,7 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
         supabase.auth.getUser(),
         supabase
           .from('users')
-          .select('full_name, jawatan, notification_email')
+          .select('full_name, jawatan, notification_email, signature_data')
           .eq('id', adminId)
           .maybeSingle(),
       ]);
@@ -117,6 +119,7 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
         setFullName(profileRes.data.full_name ?? '');
         setJawatan(profileRes.data.jawatan ?? '');
         setNotificationEmail(profileRes.data.notification_email ?? '');
+        setSignatureData(profileRes.data.signature_data ?? '');
       }
       setLoadingProfile(false);
     })();
@@ -142,11 +145,14 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
   const loadClosings = useCallback(async () => {
     setLoadingClosings(true);
     const supabase = createClient();
-    const { data } = await supabase
-      .from('annual_stock_closings')
-      .select('closing_year, closing_qty, closing_fifo_value, closed_at')
-      .gte('closing_year', 2024)
-      .order('closing_year', { ascending: false });
+    const data = await fetchAllPaged((from, to) =>
+      supabase
+        .from('annual_stock_closings')
+        .select('closing_year, closing_qty, closing_fifo_value, closed_at')
+        .gte('closing_year', 2024)
+        .order('closing_year', { ascending: false })
+        .range(from, to)
+    );
 
     const byYear = new Map<number, ClosingSummary>();
     for (let y = currentYear; y >= 2024; y--) {
@@ -229,7 +235,10 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
 
     const { error } = await supabase
       .from('users')
-      .update({ notification_email: trimmedEmail || null })
+      .update({
+        notification_email: trimmedEmail || null,
+        signature_data: signatureData.trim() || null,
+      })
       .eq('id', authUser.id);
 
     setSavingProfile(false);
@@ -241,14 +250,21 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
     setNotificationEmail(trimmedEmail);
     setProfileMsg({
       type: 'ok',
-      text: 'E-mel notifikasi Admin berjaya disimpan. Peringatan kemasukan No. BPSI akan dihantar ke e-mel ini.',
+      text: 'E-mel notifikasi dan tandatangan digital Admin berjaya disimpan.',
     });
   };
 
   // Run Annual Stock Closing
   const handleRunClosing = async (targetYear: number) => {
+    if (targetYear >= currentYear) {
+      setClosingMsg({
+        type: 'err',
+        text: `Tahun ${targetYear} masih berjalan dan belum boleh dikunci.`,
+      });
+      return;
+    }
     const ok = window.confirm(
-      `Kunci baki akhir stok bagi Tahun ${targetYear}?\n\nRekod baki akhir bagi semua item akan disimpan ke dalam annual_stock_closings.`
+      `PERINGATAN PENTING: Kunci baki akhir stok bagi Tahun ${targetYear}?\n\nPastikan SEMUA rekod terimaan, keluaran, pelarasan, dan No. BPSI bagi Tahun ${targetYear} telah selesai direkodkan.\n\nSelepas dikunci, tahun ${targetYear} akan menjadi baca sahaja (read-only) dan sebarang pindaan/padaman/terimaan baharu dalam tahun tersebut akan disekat.`
     );
     if (!ok) return;
 
@@ -504,6 +520,16 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
                   Peringatan e-mel untuk memasukkan No. BPSI akan dihantar ke alamat ini setiap kali pemohon mengesahkan penerimaan barangan.
                 </p>
               </div>
+
+              <div className="md:col-span-2 rounded-2xl border border-[#e9d5ff] bg-[#faf8ff] p-4">
+                <label className="mb-1.5 block text-xs font-bold uppercase text-[#6d55b8]">
+                  Tandatangan Digital Admin (KEW.PS-8 Override)
+                </label>
+                <p className="mb-3 text-[11px] text-slate-500">
+                  Diperlukan sekiranya Admin menjalankan Override Kelulusan bagi menggantikan Pegawai Pelulus pada borang KEW.PS-8.
+                </p>
+                <SignaturePad value={signatureData} onChange={setSignatureData} />
+              </div>
             </div>
 
             <div className="mt-6 flex justify-end">
@@ -512,7 +538,7 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
                 disabled={savingProfile}
                 className="rounded-2xl bg-[#5138a1] px-6 py-3 text-sm font-bold text-white shadow-md transition hover:bg-[#432b85] disabled:opacity-50"
               >
-                {savingProfile ? 'Menyimpan...' : 'Simpan E-mel Notifikasi'}
+                {savingProfile ? 'Menyimpan...' : 'Simpan Profil & Tandatangan'}
               </button>
             </div>
           </form>
@@ -680,9 +706,9 @@ export default function AdminSettingsPanel({ adminId }: { adminId: string }) {
                             <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
                               Dikunci ({fmtDateTime(row.closedAt)})
                             </span>
-                          ) : row.year === currentYear ? (
+                          ) : row.year >= currentYear ? (
                             <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
-                              Tahun Semasa (Aktif)
+                              Tahun Semasa (Belum Tamat)
                             </span>
                           ) : (
                             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">

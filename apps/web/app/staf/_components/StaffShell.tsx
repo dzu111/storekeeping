@@ -49,6 +49,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
   const [qtyError, setQtyError] = useState('');
   const [modelOptions, setModelOptions] = useState<ModelAvailability[]>([]);
   const [selectedModel, setSelectedModel] = useState<ModelLabel>('Model Lama');
+  const [loadingModels, setLoadingModels] = useState(false);
 
   // Cart submit state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -67,6 +68,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
       );
       setItemNote(existing?.note ?? '');
 
+      setLoadingModels(true);
       createClient()
         .rpc('get_item_model_availability', { p_item_ids: [selectedItem.id] })
         .then(({ data }) => {
@@ -78,6 +80,11 @@ export default function StaffShell({ children }: { children: ReactNode }) {
           } else {
             setSelectedModel('Model Lama');
           }
+        })
+        .then(() => {
+          if (active) setLoadingModels(false);
+        }, () => {
+          if (active) setLoadingModels(false);
         });
     }
     return () => {
@@ -528,10 +535,11 @@ export default function StaffShell({ children }: { children: ReactNode }) {
               </button>
               <button
                 type="button"
+                disabled={loadingModels}
                 onClick={handleAddToCart}
-                className="rounded-[12px] bg-[#5138a1] px-6 py-3 text-[14px] font-bold text-white hover:bg-[#432b85]"
+                className="rounded-[12px] bg-[#5138a1] px-6 py-3 text-[14px] font-bold text-white hover:bg-[#432b85] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Tambah
+                {loadingModels ? 'Menyemak...' : 'Tambah'}
               </button>
             </div>
           </div>

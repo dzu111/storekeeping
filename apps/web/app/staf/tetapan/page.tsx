@@ -19,6 +19,27 @@ type ProfileFieldErrors = {
 
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
+function SettingsBanner({ m }: { m: Msg }) {
+  if (!m) return null;
+  return (
+    <div
+      role={m.type === 'err' ? 'alert' : 'status'}
+      className={`mt-3 flex items-center gap-2 rounded-[10px] border p-2.5 text-[12px] font-semibold ${
+        m.type === 'ok'
+          ? 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]'
+          : 'border-[#fecaca] bg-[#fef2f2] text-[#b91c1c]'
+      }`}
+    >
+      <Icon
+        name={m.type === 'ok' ? 'checkCircle' : 'alert'}
+        className="h-4 w-4 shrink-0"
+        color={m.type === 'ok' ? '#16a34a' : '#ef4444'}
+      />
+      <span className="flex-1">{m.text}</span>
+    </div>
+  );
+}
+
 // 1:1 mirror of apps/mobile/screens/SettingsScreen.tsx
 export default function StaffSettingsPage() {
   const router = useRouter();
@@ -177,31 +198,12 @@ export default function StaffSettingsPage() {
     setPwMsg({ type: 'ok', text: 'Kata laluan berjaya ditukar.' });
   }
 
-  const Banner = ({ m }: { m: Msg }) =>
-    m ? (
-      <div
-        role={m.type === 'err' ? 'alert' : 'status'}
-        className={`mt-3 flex items-center gap-2 rounded-[10px] border p-2.5 text-[12px] font-semibold ${
-          m.type === 'ok'
-            ? 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]'
-            : 'border-[#fecaca] bg-[#fef2f2] text-[#b91c1c]'
-        }`}
-      >
-        <Icon
-          name={m.type === 'ok' ? 'checkCircle' : 'alert'}
-          className="h-4 w-4 shrink-0"
-          color={m.type === 'ok' ? '#16a34a' : '#ef4444'}
-        />
-        <span className="flex-1">{m.text}</span>
-      </div>
-    ) : null;
-
   return (
     <div className="p-4 pb-12 animate-[staf-fade-in_220ms_ease-out]">
       <form onSubmit={saveProfile} noValidate>
         {msg && (
           <div className="mb-3">
-            <Banner m={msg} />
+            <SettingsBanner m={msg} />
           </div>
         )}
         {/* PROFILE CARD */}
@@ -358,7 +360,7 @@ export default function StaffSettingsPage() {
           {fieldErrors.signature && (
             <p className="mt-2 text-[11px] font-semibold text-red-600">{fieldErrors.signature}</p>
           )}
-          <Banner m={msg} />
+          <SettingsBanner m={msg} />
           <button
             type="submit"
             disabled={saving}
@@ -409,7 +411,7 @@ export default function StaffSettingsPage() {
             <Icon name={showConfirmPassword ? 'eye' : 'eyeOff'} className="h-[18px] w-[18px]" />
           </button>
         </div>
-        <Banner m={pwMsg} />
+        <SettingsBanner m={pwMsg} />
         <button
           type="submit"
           disabled={pwSaving}

@@ -27,6 +27,7 @@ export default function SettingsScreen({
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('');
   const [departmentId, setDepartmentId] = useState<number | null>(null);
+  const [initialDepartmentId, setInitialDepartmentId] = useState<number | null>(null);
   const [departments, setDepartments] = useState(DEPARTMENTS);
   const [showDeptModal, setShowDeptModal] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -82,6 +83,7 @@ export default function SettingsScreen({
         setPhone(data.phone ?? '');
         setSignature(data.signature_data ?? '');
         setDepartmentId(data.department_id ?? null);
+        setInitialDepartmentId(data.department_id ?? null);
         if (data.department_id) {
           const { data: dep } = await supabase.from('departments').select('name').eq('id', data.department_id).single();
           setDepartment(dep?.name ?? '');
@@ -170,6 +172,7 @@ export default function SettingsScreen({
         return;
       }
       setMsg({ type: 'ok', text: 'Profil dan tandatangan berjaya disimpan. Mengalihkan ke Halaman Utama...' });
+      if (departmentId) setInitialDepartmentId(departmentId);
       await onProfileUpdated();
       if (onProfileSavedNavigateHome) {
         setTimeout(() => {
@@ -243,7 +246,7 @@ export default function SettingsScreen({
         <Text style={styles.label}>
           Jabatan <Text style={{ color: '#dc2626' }}>*</Text>
         </Text>
-        {departmentId && department ? (
+        {initialDepartmentId && department ? (
           <TextInput style={[styles.input, styles.inputDisabled]} value={department} editable={false} />
         ) : (
           <>

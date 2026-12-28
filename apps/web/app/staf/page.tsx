@@ -189,6 +189,7 @@ export default function StaffHomePage() {
         item_id: ri.item_id,
         qty: ri.qty_requested ?? ri.qty_approved ?? 1,
         note: ri.note_requester ?? '',
+        model_label: ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
         fallbackName: ri.items?.name ?? undefined,
       }))
     );
@@ -548,7 +549,14 @@ export default function StaffHomePage() {
                           return (
                             <div key={reqItem.id || idx}>
                               <div className="flex items-start justify-between gap-2.5">
-                                <p className="flex-1 text-[14px] text-[#374151]">• {itemName}</p>
+                                <p className="flex-1 text-[14px] text-[#374151]">
+                                  • {itemName}
+                                  {reqItem.model_label === 'Model Baru' && (
+                                    <span className="ml-1.5 inline-block rounded-md bg-[#f5f3ff] px-1.5 py-0.5 text-[11px] font-extrabold text-[#5138a1]">
+                                      Model Baru
+                                    </span>
+                                  )}
+                                </p>
                                 <div className="text-right">
                                   <p className="text-[13px] font-bold text-[#5138a1]">
                                     Mohon: {qtyReq} {itemUnit}
@@ -582,6 +590,18 @@ export default function StaffHomePage() {
                           );
                         })}
                       </div>
+
+                      {item.status === 'Rejected' && item.reject_reason && (
+                        <p className="mt-2.5 rounded-[10px] border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[12px] font-bold text-[#dc2626]">
+                          Sebab Penolakan: {item.reject_reason}
+                        </p>
+                      )}
+
+                      {item.has_discrepancy && item.discrepancy_note && (
+                        <p className="mt-2.5 rounded-[10px] border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-[12px] font-semibold text-[#b45309]">
+                          Perbezaan Penerimaan: {item.discrepancy_note}
+                        </p>
+                      )}
 
                       {/* Pending -> Batalkan Permohonan inside expanded card */}
                       {item.status === 'Pending' && (

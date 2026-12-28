@@ -55,11 +55,15 @@ function summarizeSnapshot(data: Record<string, any> | null): string {
   return parts.length > 0 ? parts.join(' · ') : JSON.stringify(data).slice(0, 120);
 }
 
+const PAGE_SIZE = 50;
+
 export default function AdminAuditLogPanel() {
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [userMap, setUserMap] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [actionFilter, setActionFilter] = useState<string>('ALL');
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
   const [error, setError] = useState('');
 
   const loadLogs = useCallback(async () => {
@@ -67,12 +71,24 @@ export default function AdminAuditLogPanel() {
     setError('');
     const supabase = createClient();
 
+    const from = (page - 1) * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
+    let query = supabase
+      .from('audit_logs')
+      .select(
+        'id, table_name, record_id, action, reason, before_data, after_data, performed_by, performed_at',
+        { count: 'exact' }
+      )
+      .order('performed_at', { ascending: false })
+      .range(from, to);
+
+    if (actionFilter !== 'ALL') {
+      query = query.eq('action', actionFilter);
+    }
+
     const [logsRes, usersRes] = await Promise.all([
-      supabase
-        .from('audit_logs')
-        .select('id, table_name, record_id, action, reason, before_data, after_data, performed_by, performed_at')
-        .order('performed_at', { ascending: false })
-        .limit(200),
+      query,
       supabase.from('users').select('id, full_name').limit(500),
     ]);
 
@@ -88,14 +104,16 @@ export default function AdminAuditLogPanel() {
     }
     setUserMap(uMap);
     setLogs((logsRes.data ?? []) as AuditLogRow[]);
+    setTotalCount(logsRes.count ?? (logsRes.data?.length ?? 0));
     setLoading(false);
-  }, []);
+  }, [page, actionFilter]);
 
   useEffect(() => {
     loadLogs();
   }, [loadLogs]);
 
-  const filtered = actionFilter === 'ALL' ? logs : logs.filter((l) => l.action === actionFilter);
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const filtered = logs;
 
   return (
     <section className="mx-auto max-w-7xl space-y-5">
@@ -113,10 +131,13 @@ export default function AdminAuditLogPanel() {
         <div className="flex items-center gap-2">
           <select
             value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
+            onChange={(e) => {
+              setActionFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-[#e9d5ff] bg-white px-3 py-2 text-xs font-bold text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
           >
-            <option value="ALL">Semua Tindakan ({logs.length})</option>
+            <option value="ALL">Semua Tindakan ({totalCount})</option>
             {Object.entries(ACTION_META).map(([k, v]) => (
               <option key={k} value={k}>
                 {v.label}
@@ -206,6 +227,35 @@ export default function AdminAuditLogPanel() {
           </div>
         )}
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <span>
+            Menunjukkan {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, totalCount)} daripada {totalCount}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="cursor-pointer rounded-xl border border-[#e9d5ff] bg-white px-3 py-1.5 font-bold text-[#5138a1] hover:bg-[#f5f3ff] disabled:opacity-40"
+            >
+              &larr; Sebelumnya
+            </button>
+            <span className="font-bold text-[#5138a1]">
+              {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="cursor-pointer rounded-xl border border-[#e9d5ff] bg-white px-3 py-1.5 font-bold text-[#5138a1] hover:bg-[#f5f3ff] disabled:opacity-40"
+            >
+              Seterusnya &rarr;
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

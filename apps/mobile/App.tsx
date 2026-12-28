@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { Session } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
@@ -13,6 +13,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [authScreen, setAuthScreen] = useState<'Login' | 'SignUp' | 'UpdatePassword'>('Login');
+  const recoveryInProgressRef = useRef(false);
 
   useEffect(() => {
     const handleUrl = async (event: { url: string }) => {
@@ -30,6 +31,7 @@ export default function App() {
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (!error && isRecoveryLink) {
+            recoveryInProgressRef.current = true;
             setAuthScreen('UpdatePassword');
           }
           return;
@@ -42,6 +44,7 @@ export default function App() {
             type: 'recovery',
           });
           if (!error) {
+            recoveryInProgressRef.current = true;
             setAuthScreen('UpdatePassword');
           }
           return;
@@ -52,6 +55,7 @@ export default function App() {
         if (access_token && refresh_token) {
           const { error } = await supabase.auth.setSession({ access_token, refresh_token });
           if (!error && isRecoveryLink) {
+            recoveryInProgressRef.current = true;
             setAuthScreen('UpdatePassword');
           }
         }
@@ -74,10 +78,14 @@ export default function App() {
     const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
       if (event === 'PASSWORD_RECOVERY') {
+        recoveryInProgressRef.current = true;
         setAuthScreen('UpdatePassword');
       } else if (event === 'SIGNED_IN') {
-        setAuthScreen('Login');
+        if (!recoveryInProgressRef.current) {
+          setAuthScreen('Login');
+        }
       } else if (event === 'SIGNED_OUT') {
+        recoveryInProgressRef.current = false;
         setAuthScreen('Login');
       }
     });
@@ -98,7 +106,14 @@ export default function App() {
 
   if (!session || authScreen === 'UpdatePassword') {
     if (authScreen === 'UpdatePassword') {
-      return <UpdatePasswordScreen onComplete={() => setAuthScreen('Login')} />;
+      return (
+        <UpdatePasswordScreen
+          onComplete={() => {
+            recoveryInProgressRef.current = false;
+            setAuthScreen('Login');
+          }}
+        />
+      );
     }
     if (authScreen === 'SignUp') {
       return <SignUpScreen onBack={() => setAuthScreen('Login')} />;
@@ -106,7 +121,16 @@ export default function App() {
     return (
       <LoginScreen
         onNavigateToSignUp={() => setAuthScreen('SignUp')}
-        onRecoveryVerified={() => setAuthScreen('UpdatePassword')}
+        onRecoveryStarting={() => {
+          recoveryInProgressRef.current = true;
+        }}
+        onRecoveryFailed={() => {
+          recoveryInProgressRef.current = false;
+        }}
+        onRecoveryVerified={() => {
+          recoveryInProgressRef.current = true;
+          setAuthScreen('UpdatePassword');
+        }}
       />
     );
   }

@@ -23,9 +23,13 @@ import {
 
 export default function LoginScreen({
   onNavigateToSignUp,
+  onRecoveryStarting,
+  onRecoveryFailed,
   onRecoveryVerified,
 }: {
   onNavigateToSignUp: () => void;
+  onRecoveryStarting?: () => void;
+  onRecoveryFailed?: () => void;
   onRecoveryVerified?: () => void;
 }) {
   const [email, setEmail] = useState('');
@@ -108,6 +112,7 @@ export default function LoginScreen({
   }
 
   async function handleSendResetEmail() {
+    if (resetLoading) return;
     setResetError('');
     setResetInfo('');
     const targetEmail = resetEmail.trim();
@@ -116,11 +121,13 @@ export default function LoginScreen({
       return;
     }
 
+    setResetLoading(true);
     // Optimistic: move to the code step immediately; email is sent in background.
     setResetStep('VERIFY');
     setResetInfo('Kod pemulihan sedang dihantar ke e-mel anda. Masukkan kod tersebut di bawah.');
 
     const { error } = await supabase.auth.resetPasswordForEmail(targetEmail);
+    setResetLoading(false);
 
     if (error) {
       setResetStep('EMAIL');
@@ -132,6 +139,7 @@ export default function LoginScreen({
   }
 
   async function handleVerifyRecoveryOtp() {
+    if (resetLoading) return;
     setResetError('');
     const targetEmail = resetEmail.trim();
     const token = otpCode.trim();
@@ -141,6 +149,7 @@ export default function LoginScreen({
     }
 
     setResetLoading(true);
+    onRecoveryStarting?.();
     const { error } = await supabase.auth.verifyOtp({
       email: targetEmail,
       token,
@@ -149,6 +158,7 @@ export default function LoginScreen({
     setResetLoading(false);
 
     if (error) {
+      onRecoveryFailed?.();
       setResetError(mapSupabaseAuthError(error, 'reset'));
       return;
     }

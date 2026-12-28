@@ -60,8 +60,8 @@ export default function ApprovalClient({
     if (ids.length === 0) return;
     createClient()
       .rpc('get_item_model_batches_for_officer', { p_item_ids: ids })
-      .then(({ data }) => {
-        if (!data) return;
+      .then(({ data, error: bErr }) => {
+        if (bErr || !data) return;
         const map = new Map<number, ModelBatchInfo[]>();
         for (const b of data as ModelBatchInfo[]) {
           const arr = map.get(b.item_id) ?? [];
@@ -69,8 +69,23 @@ export default function ApprovalClient({
           map.set(b.item_id, arr);
         }
         setModelBatches(map);
+        if (!readOnly) {
+          setRows((rs) =>
+            rs.map((r) => {
+              const batches = map.get(r.item_id) ?? [];
+              const mInfo = batches.find((b) => b.model_label === r.selectedModel);
+              const modelStock = mInfo ? mInfo.qty_remaining : 0;
+              const nextMax = Math.max(0, Math.min(r.requested, modelStock));
+              return {
+                ...r,
+                max: nextMax,
+                approved: Math.min(r.approved, nextMax),
+              };
+            })
+          );
+        }
       });
-  }, [initialItems]);
+  }, [initialItems, readOnly]);
 
   useEffect(() => {
     if (readOnly) return;

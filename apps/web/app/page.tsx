@@ -206,6 +206,7 @@ export default function LoginPage() {
   }
 
   async function handleSendResetEmail() {
+    if (resetLoading) return;
     setResetError('');
     setResetInfo('');
     const targetEmail = resetEmail.trim();
@@ -214,20 +215,23 @@ export default function LoginPage() {
       return;
     }
 
+    setResetLoading(true);
     setResetStep('VERIFY');
     setResetInfo('Kod pemulihan sedang dihantar ke e-mel anda. Masukkan kod tersebut di bawah.');
 
     const { error } = await createClient().auth.resetPasswordForEmail(targetEmail);
+    setResetLoading(false);
     if (error) {
       setResetStep('EMAIL');
       setResetInfo('');
-      setResetError(error.message);
+      setResetError(mapSupabaseAuthError(error, 'reset'));
     } else {
       setResetInfo('Kod pemulihan telah dihantar ke e-mel anda. Masukkan kod tersebut di bawah.');
     }
   }
 
   async function handleVerifyRecoveryOtp() {
+    if (resetLoading) return;
     setResetError('');
     const targetEmail = resetEmail.trim();
     const token = otpCode.trim();
@@ -245,7 +249,7 @@ export default function LoginPage() {
     setResetLoading(false);
 
     if (error) {
-      setResetError(error.message || 'Kod pemulihan tidak sah atau telah tamat tempoh.');
+      setResetError(mapSupabaseAuthError(error, 'reset'));
       return;
     }
 
@@ -254,6 +258,7 @@ export default function LoginPage() {
   }
 
   async function handleUpdatePassword() {
+    if (resetLoading) return;
     setResetError('');
     if (!newPassword || !confirmNewPassword) {
       setResetError('Sila isi kedua-dua ruangan.');
@@ -273,7 +278,7 @@ export default function LoginPage() {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
       setResetLoading(false);
-      setResetError(error.message);
+      setResetError(mapSupabaseAuthError(error, 'reset'));
       return;
     }
 

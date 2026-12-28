@@ -78,6 +78,7 @@ export default function MainLayout() {
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
   const [modelOptions, setModelOptions] = useState<ModelAvailability[]>([]);
   const [selectedModel, setSelectedModel] = useState<ModelLabel>('Model Lama');
+  const [loadingModels, setLoadingModels] = useState(false);
   const [quantity, setQuantity] = useState('1');
   const [itemNote, setItemNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -145,21 +146,27 @@ export default function MainLayout() {
     setSelectedItem(item);
     setModelOptions([]);
     setSelectedModel('Model Lama');
+    setLoadingModels(true);
     setQuantity('1');
     setItemNote(existing?.note ?? '');
 
     supabase
       .rpc('get_item_model_availability', { p_item_ids: [item.id] })
-      .then(({ data }) => {
-        if (!data) return;
-        const opts = (data as ModelAvailability[]).filter((m) => m.qty_remaining > 0);
-        setModelOptions(opts);
-        if (opts.length === 1) {
-          setSelectedModel(opts[0].model_label);
-        } else {
-          setSelectedModel('Model Lama');
-        }
-      });
+      .then(
+        ({ data }) => {
+          if (data) {
+            const opts = (data as ModelAvailability[]).filter((m) => m.qty_remaining > 0);
+            setModelOptions(opts);
+            if (opts.length === 1) {
+              setSelectedModel(opts[0].model_label);
+            } else {
+              setSelectedModel('Model Lama');
+            }
+          }
+          setLoadingModels(false);
+        },
+        () => setLoadingModels(false)
+      );
   };
 
   const hasBothModels =
@@ -280,12 +287,15 @@ export default function MainLayout() {
         return;
       }
 
-      const { data: availRows } = await supabase.rpc('get_item_model_availability', {
+      const { data: availRows, error: availError } = await supabase.rpc('get_item_model_availability', {
         p_item_ids: itemIds,
       });
+      const availOk = !availError && Array.isArray(availRows);
       const availMap = new Map<string, number>();
-      for (const a of (availRows as ModelAvailability[]) ?? []) {
-        availMap.set(mobileCartKey(a.item_id, a.model_label), a.qty_remaining);
+      if (availOk) {
+        for (const a of availRows as ModelAvailability[]) {
+          availMap.set(mobileCartKey(a.item_id, a.model_label), a.qty_remaining);
+        }
       }
 
       const liveMap = new Map<number, any>((liveItems ?? []).map((it: any) => [it.id, it]));
@@ -300,7 +310,7 @@ export default function MainLayout() {
         const fallbackName = ri.items?.name || `Item #${ri.item_id}`;
         const reqModel: ModelLabel = ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama';
         const key = mobileCartKey(ri.item_id, reqModel);
-        const modelStock = availMap.has(key) ? (availMap.get(key) ?? 0) : (live?.current_stock ?? 0);
+        const modelStock = availOk ? (availMap.get(key) ?? 0) : (live?.current_stock ?? 0);
 
         if (!live || live.is_active === false || (live.current_stock ?? 0) <= 0 || modelStock <= 0) {
           skipped.push(live?.name || fallbackName);
@@ -697,8 +707,13 @@ export default function MainLayout() {
               >
                 <Text style={styles.cancelText}>Batal</Text>
               </TouchableOpacity>
-              <TouchableOpacity activeOpacity={0.7} style={[styles.modalButton, styles.submitButton]} onPress={addToCart}>
-                <Text style={styles.submitText}>Tambah</Text>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                disabled={loadingModels}
+                style={[styles.modalButton, styles.submitButton, loadingModels && { opacity: 0.6 }]}
+                onPress={addToCart}
+              >
+                <Text style={styles.submitText}>{loadingModels ? 'Menyemak...' : 'Tambah'}</Text>
               </TouchableOpacity>
             </View>
           </View>
