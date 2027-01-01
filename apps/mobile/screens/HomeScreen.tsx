@@ -36,6 +36,7 @@ type VerifyLine = {
   name: string;
   code: string;
   unit: string;
+  modelLabel: string;
   qtyRequested: number;
   qtyApproved: number;
   qtyReceived: number;
@@ -231,7 +232,10 @@ export default function HomeScreen({
 
   // Open Verification Modal for an Approved request
   const openVerifyModal = (req: any) => {
-    const lines: VerifyLine[] = (req.request_items || []).map((ri: any) => {
+    const sortedItems = [...(req.request_items || [])].sort(
+      (a: any, b: any) => (a.id ?? 0) - (b.id ?? 0)
+    );
+    const lines: VerifyLine[] = sortedItems.map((ri: any) => {
       const requested = ri.qty_requested ?? 0;
       const approved = ri.qty_approved ?? requested;
       return {
@@ -239,6 +243,7 @@ export default function HomeScreen({
         name: ri.items?.name || 'Item tidak dijumpai',
         code: ri.items?.item_code || '',
         unit: ri.items?.unit || '',
+        modelLabel: ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
         qtyRequested: requested,
         qtyApproved: approved,
         qtyReceived: approved, // Default to full approved quantity
@@ -456,7 +461,9 @@ export default function HomeScreen({
         {isExpanded && (
           <View style={styles.expandedContainer}>
             <Text style={styles.expandedTitle}>Senarai Barangan:</Text>
-            {item.request_items?.map((reqItem: any, index: number) => {
+            {[...(item.request_items || [])]
+              .sort((a: any, b: any) => (a.id ?? 0) - (b.id ?? 0))
+              .map((reqItem: any, index: number) => {
               const qtyReq = reqItem.qty_requested ?? 0;
               const qtyApp = reqItem.qty_approved;
               const qtyRec = reqItem.qty_received;
@@ -710,6 +717,9 @@ export default function HomeScreen({
                         <Text style={styles.verifyItemName}>
                           {line.code ? `${line.code} · ` : ''}
                           {line.name}
+                          {line.modelLabel === 'Model Baru' ? (
+                            <Text style={{ color: '#5138a1', fontWeight: '800' }}> [Model Baru]</Text>
+                          ) : null}
                         </Text>
                         <Text style={styles.verifyItemMeta}>
                           Diluluskan: {line.qtyApproved} {line.unit} (Dimohon: {line.qtyRequested})

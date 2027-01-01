@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -12,9 +12,18 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = {
+  themeColor: "#5138a1",
+};
+
 export const metadata: Metadata = {
   title: "Sistem Stor · Majlis Daerah Raub",
   description: "Sistem Pengurusan Stor & Inventori KEW.PS-3 / KEW.PS-8 Majlis Daerah Raub",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Stor MDR",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

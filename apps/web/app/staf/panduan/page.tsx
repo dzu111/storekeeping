@@ -18,9 +18,9 @@ export default function StaffPanduanPage() {
         </div>
 
         <div className="mb-3 rounded-[14px] border border-[#e5e7eb] bg-[#f9fafb] p-3.5">
-          <h3 className="mb-1 text-[14px] font-extrabold text-[#1f2937]">2. Hantar Permohonan &amp; Cetak KEW.PS-8</h3>
+          <h3 className="mb-1 text-[14px] font-extrabold text-[#1f2937]">2. Hantar Permohonan Stok</h3>
           <p className="text-[13px] leading-[19px] text-[#4b5563]">
-            Tekan ikon troli di penjuru kanan atas, semak senarai serta catatan setiap item, kemudian tekan &ldquo;Hantar Permohonan&rdquo;. Anda boleh menjana salinan PDF KEW.PS-8 sebagai rujukan.
+            Tekan ikon troli di penjuru kanan atas, semak senarai serta catatan setiap item, kemudian tekan &ldquo;Hantar Permohonan&rdquo;. Permohonan anda akan dihantar kepada Pegawai Stor untuk semakan dan kelulusan.
           </p>
         </div>
 

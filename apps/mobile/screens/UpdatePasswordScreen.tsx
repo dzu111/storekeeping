@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View, TextInput, TouchableOpacity, Text, Image, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
+import { mapSupabaseAuthError } from '../lib/authValidation';
 
 export default function UpdatePasswordScreen({ onComplete }: { onComplete: () => void }) {
   const [password, setPassword] = useState('');
@@ -23,11 +24,15 @@ export default function UpdatePasswordScreen({ onComplete }: { onComplete: () =>
     const { error } = await supabase.auth.updateUser({ password: password });
     
     if (error) {
-      setErrorMsg(error.message);
+      setErrorMsg(mapSupabaseAuthError(error, 'reset'));
     } else {
       // Alert button callbacks don't fire on web, so redirect directly.
       await supabase.auth.signOut(); // Clear recovery session
       setLoading(false);
+      Alert.alert(
+        'Berjaya',
+        'Kata laluan berjaya dikemas kini. Sila log masuk semula dengan kata laluan baharu anda.'
+      );
       onComplete();
       return;
     }

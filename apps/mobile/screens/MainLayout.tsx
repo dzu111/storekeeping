@@ -186,7 +186,7 @@ export default function MainLayout() {
     const existingIndex = cart.findIndex((c) => mobileCartKey(c.item.id, c.model_label) === key);
     const currentCartQty = existingIndex >= 0 ? cart[existingIndex].quantity : 0;
     const totalQty = currentCartQty + qty;
-    const maxAllowed = hasBothModels ? selectedModelStock : selectedItem.current_stock;
+    const maxAllowed = selectedModelStock;
 
     if (totalQty > maxAllowed) {
       return Alert.alert(
@@ -309,11 +309,12 @@ export default function MainLayout() {
         const live = liveMap.get(ri.item_id);
         const fallbackName = ri.items?.name || `Item #${ri.item_id}`;
         const reqModel: ModelLabel = ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama';
+        const modelSuffix = reqModel === 'Model Baru' ? ' [Model Baru]' : '';
         const key = mobileCartKey(ri.item_id, reqModel);
         const modelStock = availOk ? (availMap.get(key) ?? 0) : (live?.current_stock ?? 0);
 
         if (!live || live.is_active === false || (live.current_stock ?? 0) <= 0 || modelStock <= 0) {
-          skipped.push(live?.name || fallbackName);
+          skipped.push(`${live?.name || fallbackName}${modelSuffix}`);
           continue;
         }
 
@@ -325,13 +326,13 @@ export default function MainLayout() {
         const availableToAdd = Math.max(0, modelStock - existingQty);
 
         if (availableToAdd <= 0) {
-          adjusted.push(`${live.name} (sudah mencapai baki maksimum dalam troli)`);
+          adjusted.push(`${live.name}${modelSuffix} (sudah mencapai baki maksimum dalam troli)`);
           continue;
         }
 
         const qtyToAdd = Math.min(desiredQty, availableToAdd);
         if (qtyToAdd < desiredQty) {
-          adjusted.push(`${live.name} (dilaraskan ke ${existingQty + qtyToAdd}/${modelStock} ${live.unit || ''})`);
+          adjusted.push(`${live.name}${modelSuffix} (dilaraskan ke ${existingQty + qtyToAdd}/${modelStock} ${live.unit || ''})`);
         }
 
         const cleanNote = (ri.note_requester || '').trim();
@@ -532,9 +533,9 @@ export default function MainLayout() {
               </View>
 
               <View style={styles.guideStep}>
-                <Text style={styles.guideStepTitle}>2. Hantar Permohonan &amp; Cetak KEW.PS-8</Text>
+                <Text style={styles.guideStepTitle}>2. Hantar Permohonan Stok</Text>
                 <Text style={styles.guideStepText}>
-                  Tekan ikon troli di penjuru kanan atas, semak senarai serta catatan setiap item, kemudian tekan &ldquo;Hantar Permohonan&rdquo;. Anda boleh menjana salinan PDF KEW.PS-8 sebagai rujukan.
+                  Tekan ikon troli di penjuru kanan atas, semak senarai serta catatan setiap item, kemudian tekan &ldquo;Hantar Permohonan&rdquo;. Permohonan anda akan dihantar kepada Pegawai Stor untuk semakan dan kelulusan.
                 </Text>
               </View>
 
@@ -646,7 +647,7 @@ export default function MainLayout() {
               {selectedItem?.name}
             </Text>
             <Text style={styles.modalText}>
-              Baki Semasa: {hasBothModels ? selectedModelStock : selectedItem?.current_stock}{' '}
+              Baki Semasa: {selectedModelStock}{' '}
               {selectedItem?.unit}
             </Text>
 
@@ -662,7 +663,16 @@ export default function MainLayout() {
                       <TouchableOpacity
                         key={m}
                         activeOpacity={0.7}
-                        onPress={() => setSelectedModel(m)}
+                        onPress={() => {
+                          setSelectedModel(m);
+                          const existingForModel = cart.find(
+                            (c) =>
+                              selectedItem &&
+                              mobileCartKey(c.item.id, c.model_label) ===
+                                mobileCartKey(selectedItem.id, m)
+                          );
+                          setItemNote(existingForModel?.note ?? '');
+                        }}
                         style={[styles.modelBtn, active && styles.modelBtnActive]}
                       >
                         <Text style={[styles.modelBtnTitle, active && styles.modelBtnTitleActive]}>
@@ -766,6 +776,13 @@ export default function MainLayout() {
                         <Feather name="trash-2" size={20} color="#ef4444" />
                       </TouchableOpacity>
                     </View>
+                    <TextInput
+                      style={styles.cartNoteInput}
+                      placeholder="Catatan item KEW.PS-8 (pilihan)..."
+                      placeholderTextColor="#9ca3af"
+                      value={c.note}
+                      onChangeText={(text) => updateCartNote(c.item.id, text, c.model_label)}
+                    />
                   </View>
                   );
                 })}

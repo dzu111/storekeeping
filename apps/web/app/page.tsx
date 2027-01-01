@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { loginOfficer, signUpStaff } from './actions';
 import { createClient } from '../lib/supabase/client';
+import InstallPwaBanner from '../components/InstallPwaBanner';
 import {
   MIN_PASSWORD_LENGTH,
   mapSupabaseAuthError,
@@ -682,6 +683,8 @@ export default function LoginPage() {
             </div>
           </form>
         )}
+
+        <InstallPwaBanner variant="login" />
       </div>
 
       {/* FORGOT PASSWORD MODAL — 1:1 with apps/mobile LoginScreen.tsx & UpdatePasswordScreen.tsx */}

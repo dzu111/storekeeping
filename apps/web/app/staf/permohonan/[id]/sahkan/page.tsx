@@ -15,6 +15,7 @@ type Line = {
   name: string;
   code: string;
   unit: string;
+  modelLabel: string;
   qtyRequested: number;
   qtyApproved: number;
   qtyReceived: number;
@@ -57,6 +58,7 @@ export default function ConfirmReceiptPage() {
               name: ri.items?.name ?? 'Item tidak dijumpai',
               code: ri.items?.item_code ?? '',
               unit: ri.items?.unit ?? '',
+              modelLabel: ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
               qtyRequested: ri.qty_requested ?? 0,
               qtyApproved: approved,
               qtyReceived: approved, // default: received in full
@@ -187,10 +189,17 @@ export default function ConfirmReceiptPage() {
             <li key={l.id} className={`rounded-3xl border-2 bg-white p-5 ${short ? 'border-amber-500 bg-amber-50' : 'border-slate-200'}`}>
               <div className="flex flex-col gap-4 md:flex-row md:items-center">
                 <div className="min-w-0 flex-1">
-                  <p className="text-lg font-extrabold leading-snug">
-                    {l.code ? `${l.code} · ` : ''}
-                    {l.name}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-lg font-extrabold leading-snug">
+                      {l.code ? `${l.code} · ` : ''}
+                      {l.name}
+                    </p>
+                    {l.modelLabel === 'Model Baru' && (
+                      <span className="rounded-md bg-[#f5f3ff] px-2.5 py-0.5 text-xs font-extrabold text-[#5138a1]">
+                        Model Baru
+                      </span>
+                    )}
+                  </div>
                   <p className="text-base font-semibold text-slate-800">
                     Diluluskan: {l.qtyApproved} {l.unit} (Dimohon: {l.qtyRequested})
                   </p>

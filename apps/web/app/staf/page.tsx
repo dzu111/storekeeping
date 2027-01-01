@@ -8,6 +8,7 @@ import { useStaff } from './_components/StaffProvider';
 import Icon from './_components/Icon';
 import ItemThumbnail from './_components/ItemThumbnail';
 import ItemImagePreviewModal from './_components/ItemImagePreviewModal';
+import InstallPwaBanner from '../../components/InstallPwaBanner';
 import {
   AVATARS,
   FALLBACK_DEPARTMENTS,
@@ -28,6 +29,7 @@ type VerifyLine = {
   name: string;
   code: string;
   unit: string;
+  modelLabel: string;
   qtyRequested: number;
   qtyApproved: number;
   qtyReceived: number;
@@ -250,6 +252,7 @@ export default function StaffHomePage() {
         name: ri.items?.name || 'Item tidak dijumpai',
         code: ri.items?.item_code || '',
         unit: ri.items?.unit || '',
+        modelLabel: ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
         qtyRequested: requested,
         qtyApproved: approved,
         qtyReceived: approved,
@@ -368,6 +371,8 @@ export default function StaffHomePage() {
           </p>
         </div>
       </div>
+
+      <InstallPwaBanner variant="staf" />
 
       {/* BARANGAN SERING DIPOHON — 1:1 mirror of HomeScreen.tsx */}
       <section className="mb-6">
@@ -805,10 +810,17 @@ export default function StaffHomePage() {
                   >
                     <div className="flex items-center justify-between gap-2.5">
                       <div className="min-w-0 flex-1">
-                        <p className="text-[14px] font-bold text-[#1f2937]">
-                          {line.code ? `${line.code} · ` : ''}
-                          {line.name}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-[14px] font-bold text-[#1f2937]">
+                            {line.code ? `${line.code} · ` : ''}
+                            {line.name}
+                          </p>
+                          {line.modelLabel === 'Model Baru' && (
+                            <span className="rounded-md bg-[#f5f3ff] px-2 py-0.5 text-[11px] font-extrabold text-[#5138a1]">
+                              Model Baru
+                            </span>
+                          )}
+                        </div>
                         <p className="mt-0.5 text-[12px] text-[#6b7280]">
                           Diluluskan: {line.qtyApproved} {line.unit} (Dimohon: {line.qtyRequested})
                         </p>

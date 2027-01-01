@@ -448,6 +448,7 @@ export default function StaffSettingsPage() {
                   onClick={() => {
                     setDepartmentId(d.id);
                     setDepartment(d.name);
+                    setFieldErrors((prev) => ({ ...prev, department_id: undefined }));
                     setShowDeptModal(false);
                   }}
                   className="block w-full border-b border-[#f3f4f6] py-3 text-left hover:bg-[#f5f3ff]"

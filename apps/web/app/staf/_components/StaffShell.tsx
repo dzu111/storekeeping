@@ -34,6 +34,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
     setRemarks,
     addToCart,
     setLineQty,
+    setLineNote,
     removeLine,
     clearCart,
     bumpCatalogRefresh,
@@ -458,7 +459,7 @@ export default function StaffShell({ children }: { children: ReactNode }) {
               {selectedItem.name}
             </p>
             <p className="mt-1 mb-3 text-[15px] font-bold text-[#5138a1]">
-              Baki Semasa: {hasBothModels ? selectedModelStock : selectedItem.current_stock}{' '}
+              Baki Semasa: {selectedModelStock}{' '}
               {selectedItem.unit}
             </p>
 
@@ -479,6 +480,12 @@ export default function StaffShell({ children }: { children: ReactNode }) {
                         onClick={() => {
                           setSelectedModel(m);
                           setQtyError('');
+                          const existingForModel = cart.find(
+                            (c) =>
+                              cartLineKey(c.item_id, c.model_label) ===
+                              cartLineKey(selectedItem.id, m)
+                          );
+                          setItemNote(existingForModel?.note ?? '');
                         }}
                         className={`rounded-[12px] border-2 px-3 py-2.5 text-left transition ${
                           active
@@ -630,6 +637,13 @@ export default function StaffShell({ children }: { children: ReactNode }) {
                         <Icon name="trash" className="h-5 w-5" />
                       </button>
                     </div>
+                    <input
+                      type="text"
+                      value={c.note}
+                      onChange={(e) => setLineNote(c.item_id, e.target.value, lineModel)}
+                      placeholder="Catatan item KEW.PS-8 (pilihan)..."
+                      className="mt-2 w-full rounded-[10px] border border-[#e5e7eb] bg-[#f9fafb] px-3 py-1.5 text-[12px] text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#5138a1] focus:outline-none"
+                    />
                   </div>
                   );
                 })}
