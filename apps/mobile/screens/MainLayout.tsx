@@ -504,6 +504,7 @@ export default function MainLayout() {
             navigateTo={navigateTo}
             onRefreshProfile={fetchGlobalData}
             onReorderRequest={reorderRequestItems}
+            refreshKey={catalogRefreshKey}
           />
         )}
         {currentScreen === 'Catalog' && (

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '../../../../lib/supabase/client';
+import CurrencyInput from '../../../../components/CurrencyInput';
 import {
   ITEM_IMAGES_STORAGE_BUCKET,
   extractItemImagesStoragePath,
@@ -531,13 +532,11 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#5138a1]">Harga Seunit (RM)</label>
-                <input
-                  type="number"
-                  step="0.0001"
-                  min={0}
+                <CurrencyInput
                   value={form.unit_price}
-                  onChange={(e) => setForm({ ...form, unit_price: e.target.value })}
-                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                  onChange={(val) => setForm({ ...form, unit_price: val })}
+                  placeholder="0.00"
+                  aria-label="Harga Seunit (RM)"
                 />
               </div>
 
@@ -576,14 +575,12 @@ export function CatalogItemModal({ itemId, onClose, onSaved }: CatalogItemModalP
                       <label className="mb-1 block text-[11px] font-bold text-[#5138a1]">
                         Harga Seunit Stok Awal (RM)
                       </label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        min={0}
+                      <CurrencyInput
                         value={form.opening_unit_price}
-                        onChange={(e) => setForm({ ...form, opening_unit_price: e.target.value })}
+                        onChange={(val) => setForm({ ...form, opening_unit_price: val })}
+                        allowEmpty
                         placeholder={form.unit_price || '0.00'}
-                        className="w-full rounded-xl border border-[#e9d5ff] bg-white px-3 py-2 text-sm text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                        aria-label="Harga Seunit Stok Awal (RM)"
                       />
                     </div>
                     <div>

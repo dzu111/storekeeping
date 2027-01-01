@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { buildKewps8Html, type Kewps8Data } from '../../../../../lib/kewps8Html';
+import { extractHtmlTitle, printWindowWithCustomTitle } from '../../../../../lib/downloadFilenames';
 
 export default function PrintClient({ requestId, data }: { requestId: number; data: Kewps8Data }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -16,8 +17,7 @@ export default function PrintClient({ requestId, data }: { requestId: number; da
   };
 
   const print = () => {
-    frameRef.current?.contentWindow?.focus();
-    frameRef.current?.contentWindow?.print();
+    printWindowWithCustomTitle(frameRef.current?.contentWindow, extractHtmlTitle(html));
   };
 
   const stage =

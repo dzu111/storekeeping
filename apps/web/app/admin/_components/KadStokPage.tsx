@@ -62,7 +62,11 @@ export default function KadStokPage({
   const [deleteTarget, setDeleteTarget] = useState<StockItemSummary | null>(null);
   const [deleteHistoryLoading, setDeleteHistoryLoading] = useState(false);
   const [deleteHasHistory, setDeleteHasHistory] = useState<boolean>(true);
-  const [deleteHistoryMeta, setDeleteHistoryMeta] = useState<{ tx: number; req: number }>({ tx: 0, req: 0 });
+  const [deleteHistoryMeta, setDeleteHistoryMeta] = useState<{ tx: number; req: number; closing: number }>({
+    tx: 0,
+    req: 0,
+    closing: 0,
+  });
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [deletingItem, setDeletingItem] = useState(false);
@@ -335,12 +339,16 @@ export default function KadStokPage({
     setDeleteHistoryLoading(false);
     if (histErr || !data) {
       setDeleteHasHistory(true);
-      setDeleteHistoryMeta({ tx: 0, req: 0 });
+      setDeleteHistoryMeta({ tx: 0, req: 0, closing: 0 });
       return;
     }
-    const res = data as { has_history?: boolean; tx_count?: number; request_count?: number };
+    const res = data as { has_history?: boolean; tx_count?: number; request_count?: number; closing_count?: number };
     setDeleteHasHistory(Boolean(res.has_history));
-    setDeleteHistoryMeta({ tx: res.tx_count ?? 0, req: res.request_count ?? 0 });
+    setDeleteHistoryMeta({
+      tx: res.tx_count ?? 0,
+      req: res.request_count ?? 0,
+      closing: res.closing_count ?? 0,
+    });
   };
 
   const handleConfirmDeleteOrArchive = async (e: React.FormEvent) => {
@@ -465,7 +473,11 @@ export default function KadStokPage({
                   {deleteHasHistory ? (
                     <>
                       Item ini mempunyai sejarah rekod ({deleteHistoryMeta.tx} transaksi lejar,{' '}
-                      {deleteHistoryMeta.req} rekod permohonan). Bagi menjaga integriti audit KEW.PS-3,
+                      {deleteHistoryMeta.req} rekod permohonan
+                      {deleteHistoryMeta.closing > 0
+                        ? `, ${deleteHistoryMeta.closing} rekod penutupan tahunan`
+                        : ''}
+                      ). Bagi menjaga integriti audit KEW.PS-3,
                       item ini akan <strong>diarkibkan</strong> (disembunyikan daripada staf) dan boleh
                       dipulihkan semula bila-bila masa.
                     </>

@@ -76,3 +76,70 @@ export function buildAnnualReportFilename(
   const qPart = sanitizeFilenamePart(quarterFilter, 12);
   return `${prefix}_${year}_${qPart}`;
 }
+
+export function extractHtmlTitle(html: string): string | null {
+  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!match) return null;
+  const decoded = match[1]
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+  return decoded || null;
+}
+
+/**
+ * Temporarily swaps the parent window's `document.title` to the custom filename
+ * right before triggering print so Chrome's Save-as-PDF dialog uses the custom name
+ * instead of the portal title, then restores it on `afterprint` (with a safe fallback).
+ */
+export function printWindowWithCustomTitle(
+  targetWin: Window | null | undefined,
+  customFilename: string | null | undefined,
+  onAfterPrint?: () => void
+): void {
+  if (!targetWin) {
+    onAfterPrint?.();
+    return;
+  }
+
+  const prevTitle = document.title;
+  const cleanTitle = String(customFilename ?? '')
+    .trim()
+    .replace(/\.pdf$/i, '');
+
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    document.title = prevTitle;
+    window.removeEventListener('afterprint', restore);
+    try {
+      targetWin.removeEventListener('afterprint', restore);
+    } catch {
+      // Cross-frame guard
+    }
+    onAfterPrint?.();
+  };
+
+  if (cleanTitle) {
+    document.title = cleanTitle;
+  }
+
+  window.addEventListener('afterprint', restore, { once: true });
+  try {
+    targetWin.addEventListener('afterprint', restore, { once: true });
+  } catch {
+    // Ignore cross-frame listener errors
+  }
+
+  try {
+    targetWin.focus();
+    targetWin.print();
+  } finally {
+    // Fallback restore in case afterprint does not fire
+    window.setTimeout(restore, 2000);
+  }
+}

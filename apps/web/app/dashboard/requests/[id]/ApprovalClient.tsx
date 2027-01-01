@@ -138,22 +138,40 @@ export default function ApprovalClient({
   const setNote = (id: number, note: string) =>
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, note } : r)));
 
-  const setRowModel = (id: number, model: ModelLabel) =>
+  const setRowModel = (id: number, model: ModelLabel) => {
+    const target = rows.find((r) => r.id === id);
+    if (!target) return;
+    if (
+      rows.some(
+        (other) =>
+          other.id !== id &&
+          other.item_id === target.item_id &&
+          other.selectedModel === model
+      )
+    ) {
+      setError(
+        'Model tersebut sudah dipilih pada baris lain bagi item yang sama dalam permohonan ini.'
+      );
+      return;
+    }
+    setError('');
     setRows((rs) =>
       rs.map((r) => {
         if (r.id !== id) return r;
         const batches = modelBatches.get(r.item_id) ?? [];
         const mInfo = batches.find((b) => b.model_label === model);
         const modelStock = mInfo ? mInfo.qty_remaining : r.stock;
-        const nextMax = Math.min(r.requested, modelStock);
+        const nextMax = Math.max(0, Math.min(r.requested, modelStock));
         return {
           ...r,
           selectedModel: model,
           max: nextMax,
-          approved: Math.min(r.approved, nextMax),
+          approved: nextMax,
+          modelOverrideReason: model === r.requestedModel ? '' : r.modelOverrideReason,
         };
       })
     );
+  };
 
   const setModelOverrideReason = (id: number, reason: string) =>
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, modelOverrideReason: reason } : r)));
@@ -176,6 +194,17 @@ export default function ApprovalClient({
       setError('Tandatangan digital belum ditetapkan. Sila tetapkan di Tetapan Sistem > Profil sebelum meluluskan.');
       return;
     }
+    const seenModelKeys = new Set<string>();
+    for (const r of rows) {
+      const k = `${r.item_id}::${r.selectedModel}`;
+      if (seenModelKeys.has(k)) {
+        setError(
+          `Terdapat dua baris dengan item dan model yang sama (${r.name} · ${r.selectedModel}). Sila pilih model yang berbeza.`
+        );
+        return;
+      }
+      seenModelKeys.add(k);
+    }
     const missing = rows.find((r) => r.approved < r.requested && !r.note.trim());
     if (missing) {
       setError(`Sila isi catatan bagi "${missing.name}" kerana kuantiti dikurangkan.`);
@@ -197,7 +226,10 @@ export default function ApprovalClient({
         approved_qty: r.approved,
         note: r.note,
         model_label: r.selectedModel,
-        model_override_reason: r.modelOverrideReason.trim() || undefined,
+        model_override_reason:
+          r.selectedModel !== r.requestedModel
+            ? r.modelOverrideReason.trim() || undefined
+            : undefined,
       }))
     );
     if ('error' in res) {
@@ -287,12 +319,23 @@ export default function ApprovalClient({
                                 <span className="text-[11px] font-semibold text-slate-500">Keluarkan:</span>
                                 {(['Model Lama', 'Model Baru'] as const).map((m) => {
                                   const mBatch = batches.find((b) => b.model_label === m);
-                                  const disabled = !mBatch || mBatch.qty_remaining <= 0;
+                                  const usedByOther = rows.some(
+                                    (other) =>
+                                      other.id !== r.id &&
+                                      other.item_id === r.item_id &&
+                                      other.selectedModel === m
+                                  );
+                                  const disabled = !mBatch || mBatch.qty_remaining <= 0 || usedByOther;
                                   return (
                                     <button
                                       key={m}
                                       type="button"
                                       disabled={loading || disabled}
+                                      title={
+                                        usedByOther
+                                          ? 'Model ini sudah dipilih pada baris lain bagi item yang sama'
+                                          : undefined
+                                      }
                                       onClick={() => setRowModel(r.id, m)}
                                       className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition ${
                                         r.selectedModel === m

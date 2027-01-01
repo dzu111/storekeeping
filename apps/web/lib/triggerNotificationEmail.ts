@@ -1,23 +1,31 @@
 import type { NotificationEvent } from './notificationEmail';
 
 /**
- * Non-blocking client helper to trigger `/api/notifications/send-email`.
- * Never throws or delays the main database workflow.
+ * Safe client helper to trigger `/api/notifications/send-email`.
+ * Returns a Promise (capped with an 8s timeout) so callers can await delivery
+ * before navigating away, while never throwing or blocking the DB workflow.
  */
-export function triggerNotificationEmail(payload: {
+export async function triggerNotificationEmail(payload: {
   event: NotificationEvent;
   requestId: number;
   officerNote?: string;
   wasEdited?: boolean;
-}): void {
+}): Promise<void> {
   if (!Number.isInteger(payload.requestId) || payload.requestId <= 0) return;
 
-  void fetch('/api/notifications/send-email', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    keepalive: true,
-  }).catch((err) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    await fetch('/api/notifications/send-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true,
+      signal: controller.signal,
+    });
+  } catch (err) {
     console.warn('[triggerNotificationEmail] Ignored error:', err);
-  });
+  } finally {
+    clearTimeout(timer);
+  }
 }

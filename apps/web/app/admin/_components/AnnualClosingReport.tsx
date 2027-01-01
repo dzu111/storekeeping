@@ -556,6 +556,7 @@ export default function AnnualClosingReport() {
   </div>
 </body></html>`);
     win.document.close();
+    win.document.title = buildAnnualReportFilename(subView, selectedYear, quarterFilter);
     win.focus();
     setTimeout(() => win.print(), 250);
   };

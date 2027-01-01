@@ -49,6 +49,7 @@ export default function HomeScreen({
   navigateTo,
   onRefreshProfile,
   onReorderRequest,
+  refreshKey = 0,
 }: any) {
   const [requests, setRequests] = useState<any[]>([]);
   const [hotItems, setHotItems] = useState<any[]>([]);
@@ -178,14 +179,21 @@ export default function HomeScreen({
     fetchDashboardData('initial');
   }, [fetchDashboardData]);
 
-  // Live updates when Officer approves or rejects user's requests
+  // Live refresh whenever a request is submitted from Troli
+  useEffect(() => {
+    if (refreshKey > 0) {
+      fetchDashboardData('silent');
+    }
+  }, [refreshKey, fetchDashboardData]);
+
+  // Live updates on user's requests (INSERT/UPDATE/DELETE)
   useEffect(() => {
     if (!userProfile?.id) return;
     const channel = supabase
       .channel(`my-requests-${userProfile.id}`)
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'requests', filter: `user_id=eq.${userProfile.id}` },
+        { event: '*', schema: 'public', table: 'requests', filter: `user_id=eq.${userProfile.id}` },
         () => fetchDashboardData('silent')
       )
       .subscribe();
@@ -360,7 +368,7 @@ export default function HomeScreen({
   const isProfileIncomplete = missingFields.length > 0;
 
   const handleReorder = async (req: any) => {
-    if (!onReorderRequest) return;
+    if (!onReorderRequest || reorderingId !== null) return;
     setReorderingId(req.id);
     try {
       await onReorderRequest(req.request_items || []);
@@ -529,8 +537,8 @@ export default function HomeScreen({
             {item.status === 'Received' && (
               <View style={styles.expandedActions}>
                 <TouchableOpacity
-                  style={[styles.reorderBtn, reorderingId === item.id && { opacity: 0.6 }]}
-                  disabled={reorderingId === item.id}
+                  style={[styles.reorderBtn, reorderingId !== null && { opacity: 0.6 }]}
+                  disabled={reorderingId !== null}
                   onPress={() => handleReorder(item)}
                 >
                   <Feather name="repeat" size={16} color="#ffffff" />

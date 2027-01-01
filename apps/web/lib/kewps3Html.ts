@@ -5,6 +5,8 @@
 import {
   buildKewps3BulkFilename,
   buildKewps3SingleFilename,
+  extractHtmlTitle,
+  printWindowWithCustomTitle,
 } from './downloadFilenames';
 
 export type Kewps3TimelineMode = 'FULL_YEAR' | 'QUARTER' | 'DATE_RANGE';
@@ -632,10 +634,9 @@ export function printHtmlViaHiddenIframe(html: string): void {
         cleanup();
         return;
       }
-      win.focus();
-      win.onafterprint = cleanup;
-      win.print();
-      // Fallback cleanup in case onafterprint does not fire
+      const title = extractHtmlTitle(html);
+      printWindowWithCustomTitle(win, title, cleanup);
+      // Extra fallback cleanup in case afterprint does not fire
       setTimeout(cleanup, 60000);
     } catch {
       cleanup();

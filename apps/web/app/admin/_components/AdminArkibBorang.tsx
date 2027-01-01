@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
 import { buildKewps8Html, type Kewps8Data } from '../../../lib/kewps8Html';
+import { extractHtmlTitle, printWindowWithCustomTitle } from '../../../lib/downloadFilenames';
 
 type StatusFilter = 'ALL' | 'COMPLETED' | 'REJECTED';
 
@@ -380,8 +381,7 @@ export default function AdminArkibBorang() {
   };
 
   const handlePrint = () => {
-    frameRef.current?.contentWindow?.focus();
-    frameRef.current?.contentWindow?.print();
+    printWindowWithCustomTitle(frameRef.current?.contentWindow, extractHtmlTitle(previewHtml));
   };
 
   return (

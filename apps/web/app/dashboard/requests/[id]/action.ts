@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
-import { after } from 'next/server';
 import { createClient } from '../../../../lib/supabase/server';
 import {
   resolveBaseUrlFromHeaders,
@@ -87,14 +86,20 @@ export async function processRequest(
   const reqHeaders = await headers();
   const baseUrl = resolveBaseUrlFromHeaders(reqHeaders);
 
-  // Non-blocking email notification to the requester (runs after response)
-  after(async () => {
-    await sendNotificationEmailForEvent(supabase, 'request_processed', requestId, {
-      officerNote: officerNotes || null,
-      wasEdited,
-      baseUrl,
-    });
-  });
+  // Await email dispatch inside the live authenticated request scope (safe timeout, non-fatal)
+  // so cookie-backed RPC `get_notification_recipients` works reliably before redirecting.
+  try {
+    await Promise.race([
+      sendNotificationEmailForEvent(supabase, 'request_processed', requestId, {
+        officerNote: officerNotes || null,
+        wasEdited,
+        baseUrl,
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 8000)),
+    ]);
+  } catch (err) {
+    console.warn('[processRequest] Non-fatal email dispatch error:', err);
+  }
 
   revalidatePath('/dashboard');
   revalidatePath('/admin');

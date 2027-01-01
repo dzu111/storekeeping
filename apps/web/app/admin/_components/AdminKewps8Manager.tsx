@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
 import { buildKewps8Html, type Kewps8Data } from '../../../lib/kewps8Html';
+import { extractHtmlTitle, printWindowWithCustomTitle } from '../../../lib/downloadFilenames';
 import { triggerNotificationEmail } from '../../../lib/triggerNotificationEmail';
 
 type PipelineTab =
@@ -670,6 +671,22 @@ export default function AdminKewps8Manager({
   };
 
   const setOverrideLineModel = (lineId: number, model: ModelLabel) => {
+    const target = officerOverrideLines.find((l) => l.id === lineId);
+    if (!target) return;
+    if (
+      officerOverrideLines.some(
+        (other) =>
+          other.id !== lineId &&
+          other.item_id === target.item_id &&
+          other.selectedModel === model
+      )
+    ) {
+      setOfficerOverrideError(
+        'Model tersebut sudah dipilih pada baris lain bagi item yang sama dalam permohonan ini.'
+      );
+      return;
+    }
+    setOfficerOverrideError('');
     setOfficerOverrideLines((prev) =>
       prev.map((l) => {
         if (l.id !== lineId) return l;
@@ -677,7 +694,13 @@ export default function AdminKewps8Manager({
         const b = batches.find((x) => x.model_label === model);
         const mStock = b ? b.qty_remaining : l.stock;
         const nextMax = Math.max(0, Math.min(l.requested, mStock));
-        return { ...l, selectedModel: model, max: nextMax, approved: Math.min(l.approved, nextMax) };
+        return {
+          ...l,
+          selectedModel: model,
+          max: nextMax,
+          approved: nextMax,
+          modelOverrideReason: model === l.requestedModel ? '' : l.modelOverrideReason,
+        };
       })
     );
   };
@@ -727,6 +750,19 @@ export default function AdminKewps8Manager({
 
     const supabase = createClient();
     if (officerOverrideMode === 'APPROVE') {
+      const seenModelKeys = new Set<string>();
+      for (const l of officerOverrideLines) {
+        const k = `${l.item_id}::${l.selectedModel}`;
+        if (seenModelKeys.has(k)) {
+          setSavingOfficerOverride(false);
+          setOfficerOverrideError(
+            `Terdapat dua baris dengan item dan model yang sama (${l.name} · ${l.selectedModel}). Sila pilih model yang berbeza.`
+          );
+          return;
+        }
+        seenModelKeys.add(k);
+      }
+
       const { error } = await supabase.rpc('admin_override_approve_request', {
         p_request_id: officerOverrideReq.id,
         p_lines: officerOverrideLines.map((l) => ({
@@ -734,7 +770,10 @@ export default function AdminKewps8Manager({
           qty: l.approved,
           note: l.note.trim(),
           model_label: l.selectedModel,
-          model_override_reason: l.modelOverrideReason.trim() || undefined,
+          model_override_reason:
+            l.selectedModel !== l.requestedModel
+              ? l.modelOverrideReason.trim() || undefined
+              : undefined,
         })),
         p_reason: reason,
       });
@@ -746,7 +785,7 @@ export default function AdminKewps8Manager({
       }
 
       const idDone = officerOverrideReq.id;
-      triggerNotificationEmail({
+      await triggerNotificationEmail({
         event: 'request_processed',
         requestId: idDone,
         officerNote: reason,
@@ -769,7 +808,7 @@ export default function AdminKewps8Manager({
       }
 
       const idDone = officerOverrideReq.id;
-      triggerNotificationEmail({
+      await triggerNotificationEmail({
         event: 'request_processed',
         requestId: idDone,
         officerNote: reason,
@@ -923,8 +962,7 @@ export default function AdminKewps8Manager({
   };
 
   const handlePrintKewps8 = () => {
-    frameRef.current?.contentWindow?.focus();
-    frameRef.current?.contentWindow?.print();
+    printWindowWithCustomTitle(frameRef.current?.contentWindow, extractHtmlTitle(previewHtml));
   };
 
   const tabs: { id: PipelineTab; label: string; count: number; badgeTone: string }[] = [
@@ -1591,11 +1629,22 @@ export default function AdminKewps8Manager({
                                   <span className="text-[10px] font-bold text-slate-500">Tukar Model:</span>
                                   {(['Model Lama', 'Model Baru'] as const).map((m) => {
                                     const b = batches.find((x) => x.model_label === m);
+                                    const usedByOther = officerOverrideLines.some(
+                                      (other) =>
+                                        other.id !== line.id &&
+                                        other.item_id === line.item_id &&
+                                        other.selectedModel === m
+                                    );
                                     return (
                                       <button
                                         key={m}
                                         type="button"
-                                        disabled={savingOfficerOverride || !b || b.qty_remaining <= 0}
+                                        disabled={savingOfficerOverride || !b || b.qty_remaining <= 0 || usedByOther}
+                                        title={
+                                          usedByOther
+                                            ? 'Model ini sudah dipilih pada baris lain bagi item yang sama'
+                                            : undefined
+                                        }
                                         onClick={() => setOverrideLineModel(line.id, m)}
                                         className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition ${
                                           line.selectedModel === m

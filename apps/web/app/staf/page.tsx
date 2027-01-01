@@ -46,6 +46,8 @@ export default function StaffHomePage() {
     setIsCartOpen,
     refreshProfile,
     reorderItems,
+    catalogRefreshKey,
+    bumpCatalogRefresh,
   } = useStaff();
 
   const [requests, setRequests] = useState<StaffRequest[]>([]);
@@ -63,6 +65,7 @@ export default function StaffHomePage() {
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [reorderingId, setReorderingId] = useState<number | null>(null);
+  const [statusToast, setStatusToast] = useState<string>('');
 
   // Verification Modal States (KEW.PS-8 Perakuan Penerimaan — 1:1 with HomeScreen.tsx)
   const [verifyingReq, setVerifyingReq] = useState<StaffRequest | null>(null);
@@ -163,7 +166,21 @@ export default function StaffHomePage() {
     fetchDashboardData('initial');
   }, [fetchDashboardData]);
 
-  // Realtime updates on user's requests (1:1 with HomeScreen.tsx)
+  // Live refresh whenever a request is submitted from Troli or another action bumps refreshKey
+  useEffect(() => {
+    if (catalogRefreshKey > 0) {
+      fetchDashboardData('silent');
+    }
+  }, [catalogRefreshKey, fetchDashboardData]);
+
+  // Auto-hide inline confirmation toast
+  useEffect(() => {
+    if (!statusToast) return;
+    const t = window.setTimeout(() => setStatusToast(''), 4500);
+    return () => window.clearTimeout(t);
+  }, [statusToast]);
+
+  // Realtime updates on user's requests (INSERT/UPDATE/DELETE)
   useEffect(() => {
     if (!profile.id) return;
     const supabase = createClient();
@@ -171,7 +188,7 @@ export default function StaffHomePage() {
       .channel(`my-requests-web-${profile.id}`)
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'requests', filter: `user_id=eq.${profile.id}` },
+        { event: '*', schema: 'public', table: 'requests', filter: `user_id=eq.${profile.id}` },
         () => fetchDashboardData('silent')
       )
       .subscribe();
@@ -202,43 +219,50 @@ export default function StaffHomePage() {
     if (error) {
       window.alert(error.message);
     } else {
-      fetchDashboardData('silent');
+      await fetchDashboardData('silent');
+      bumpCatalogRefresh();
+      setStatusToast(`Permohonan #${id} telah dibatalkan.`);
     }
   };
 
   const handleReorder = async (req: StaffRequest) => {
+    if (reorderingId !== null) return;
     setReorderingId(req.id);
-    const res = await reorderItems(
-      req.request_items.map((ri) => ({
-        item_id: ri.item_id,
-        qty: ri.qty_requested ?? ri.qty_approved ?? 1,
-        note: ri.note_requester ?? '',
-        model_label: ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
-        fallbackName: ri.items?.name ?? undefined,
-      }))
-    );
-    setReorderingId(null);
-
-    if (res.error) {
-      window.alert(res.error);
-      return;
-    }
-    if (res.added === 0) {
-      window.alert(
-        res.skipped.length > 0
-          ? `Semua item dalam permohonan ini telah habis stok atau tidak aktif: ${res.skipped.join(', ')}.`
-          : 'Semua item sudah mencapai had baki stok dalam troli anda.'
+    try {
+      const res = await reorderItems(
+        req.request_items.map((ri) => ({
+          item_id: ri.item_id,
+          qty: ri.qty_requested ?? ri.qty_approved ?? 1,
+          note: ri.note_requester ?? '',
+          model_label: ri.model_label === 'Model Baru' ? 'Model Baru' : 'Model Lama',
+          fallbackName: ri.items?.name ?? undefined,
+        }))
       );
-      return;
-    }
 
-    setIsCartOpen(true);
+      if (res.error) {
+        window.alert(res.error);
+        return;
+      }
+      if (res.added === 0) {
+        window.alert(
+          res.skipped.length > 0
+            ? `Semua item dalam permohonan ini telah habis stok atau tidak aktif: ${res.skipped.join(', ')}.`
+            : 'Semua item sudah mencapai had baki stok dalam troli anda.'
+        );
+        return;
+      }
 
-    if (res.skipped.length > 0 || res.adjusted.length > 0) {
-      const notes: string[] = [];
-      if (res.skipped.length > 0) notes.push(`Dikecualikan (Habis Stok): ${res.skipped.join(', ')}`);
-      if (res.adjusted.length > 0) notes.push(`Kuantiti dilaraskan: ${res.adjusted.join(', ')}`);
-      window.alert(`Sebahagian Item Disalin ke Troli\n\n${notes.join('\n\n')}`);
+      setStatusToast(`Permohonan semula (${res.added} item) telah disalin ke dalam Troli.`);
+      setIsCartOpen(true);
+
+      if (res.skipped.length > 0 || res.adjusted.length > 0) {
+        const notes: string[] = [];
+        if (res.skipped.length > 0) notes.push(`Dikecualikan (Habis Stok): ${res.skipped.join(', ')}`);
+        if (res.adjusted.length > 0) notes.push(`Kuantiti dilaraskan: ${res.adjusted.join(', ')}`);
+        window.alert(`Sebahagian Item Disalin ke Troli\n\n${notes.join('\n\n')}`);
+      }
+    } finally {
+      setReorderingId(null);
     }
   };
 
@@ -325,13 +349,20 @@ export default function StaffHomePage() {
       });
 
       const disc = hasDiscrepancy;
+      const doneReqId = verifyingReq.id;
       setVerifyingReq(null);
+      await fetchDashboardData('silent');
+      bumpCatalogRefresh();
+      setStatusToast(
+        disc
+          ? `Penerimaan #${doneReqId} direkodkan dengan laporan perbezaan.`
+          : `Penerimaan #${doneReqId} berjaya disahkan.`
+      );
       window.alert(
         disc
           ? 'Penerimaan direkodkan dengan laporan perbezaan. Pegawai Stor & Admin telah dimaklumkan.'
           : 'Terima kasih! Penerimaan barangan telah disahkan dan Pegawai Stor telah dimaklumkan.'
       );
-      fetchDashboardData('silent');
     } catch (err: unknown) {
       setVerifyError(err instanceof Error ? err.message : (err as { message?: string })?.message || 'Gagal mengesahkan penerimaan.');
     } finally {
@@ -373,6 +404,23 @@ export default function StaffHomePage() {
       </div>
 
       <InstallPwaBanner variant="staf" />
+
+      {statusToast && (
+        <div
+          role="status"
+          className="mx-5 mb-4 flex items-center justify-between gap-2 rounded-[16px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] font-bold text-emerald-800 shadow-xs print:hidden"
+        >
+          <span>{statusToast}</span>
+          <button
+            type="button"
+            onClick={() => setStatusToast('')}
+            aria-label="Tutup pemberitahuan"
+            className="rounded-md px-1.5 py-0.5 text-xs font-extrabold text-emerald-700 hover:bg-emerald-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* BARANGAN SERING DIPOHON — 1:1 mirror of HomeScreen.tsx */}
       <section className="mb-6">
@@ -674,7 +722,7 @@ export default function StaffHomePage() {
                         <div className="mt-3 border-t border-[#e5e7eb] pt-3">
                           <button
                             type="button"
-                            disabled={reorderingId === item.id}
+                            disabled={reorderingId !== null}
                             onClick={() => handleReorder(item)}
                             className="flex w-full items-center justify-center rounded-[10px] bg-[#5138a1] py-2.5 text-[13px] font-extrabold text-white transition-all duration-150 hover:bg-[#432b85] active:scale-[0.98] disabled:opacity-60"
                           >

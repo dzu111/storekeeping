@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '../../../../lib/supabase/client';
+import CurrencyInput from '../../../../components/CurrencyInput';
 import { invalidateStockSummariesCache } from '../../_hooks/useStockSummaries';
 import { fetchAllPaged, getCachedDepartments } from '../../_lib/adminLookupCache';
 import {
@@ -1111,14 +1112,12 @@ export function KadStokItemDetail({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#5138a1]">Harga Seunit (RM) *</label>
-                <input
-                  type="number"
-                  step="0.0001"
-                  min={0}
+                <CurrencyInput
                   required
                   value={editPrice}
-                  onChange={(e) => setEditPrice(e.target.value)}
-                  className="w-full rounded-xl border border-[#e9d5ff] px-3 py-2 text-sm font-bold text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                  onChange={setEditPrice}
+                  placeholder="0.00"
+                  aria-label="Harga Seunit (RM)"
                 />
               </div>
               <div>

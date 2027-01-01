@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '../../../lib/supabase/client';
+import CurrencyInput from '../../../components/CurrencyInput';
 import { invalidateStockSummariesCache } from '../_hooks/useStockSummaries';
 
 type ItemOption = {
@@ -585,14 +586,14 @@ export default function StockReceiptForm() {
                       />
                     </td>
                     <td className="px-3 py-3">
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.0001"
+                      <CurrencyInput
+                        compact
+                        allowEmpty
                         value={row.unitPrice}
-                        onChange={(e) => updateDraftRow(row.rowKey, { unitPrice: e.target.value })}
+                        onChange={(val) => updateDraftRow(row.rowKey, { unitPrice: val })}
                         placeholder="0.00"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-right text-xs font-bold text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
+                        aria-label="Harga Seunit (RM)"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-right font-mono text-xs font-bold text-[#5138a1] focus:border-[#6d55b8] focus:outline-none"
                       />
                     </td>
                     <td className="px-3 py-3 text-right font-mono text-xs font-extrabold text-[#5138a1]">
