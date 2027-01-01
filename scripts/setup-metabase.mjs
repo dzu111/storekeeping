@@ -390,7 +390,7 @@ ORDER BY "Nilai Stok (RM)" DESC;`,
       key: 'obsolete_tps',
       name: 'Stok Tidak Aktif / Usang (TPS)',
       description:
-        'Item aktif berbaki > 0 tanpa pengeluaran >= 180 hari (Perlahan), >= 365 hari (Berisiko), atau >= 730 hari / belum pernah keluar (Usang). Disusun paling lama dahulu.',
+        'Item aktif berbaki > 0 tanpa pengeluaran >= 180 hari (Perlahan), >= 365 hari (Berisiko), atau >= 730 hari (Usang). Item baki awal 2027 tanpa rekod pengeluaran lagi dilabel secara neutral.',
       display: 'table',
       databaseId: db.id,
       query: `SELECT
@@ -401,9 +401,10 @@ ORDER BY "Nilai Stok (RM)" DESC;`,
   unit AS "Unit",
   ROUND(nilai_stok_rm, 2) AS "Nilai FIFO (RM)",
   tarikh_keluar_terakhir AS "Keluar Terakhir",
-  COALESCE(hari_tanpa_pengeluaran::text || ' hari', 'Belum pernah keluar') AS "Hari Tanpa Keluar",
+  COALESCE(hari_tanpa_pengeluaran::text || ' hari', 'Tiada Pengeluaran 2027 Lagi') AS "Hari Tanpa Keluar",
   CASE
-    WHEN hari_tanpa_pengeluaran IS NULL OR hari_tanpa_pengeluaran >= 730 THEN 'Usang (>= 2 Tahun)'
+    WHEN hari_tanpa_pengeluaran IS NULL THEN 'Baki Awal 2027 (Tiada Pengeluaran Lagi)'
+    WHEN hari_tanpa_pengeluaran >= 730 THEN 'Usang (>= 2 Tahun)'
     WHEN hari_tanpa_pengeluaran >= 365 THEN 'Berisiko (>= 1 Tahun)'
     ELSE 'Perlahan (>= 6 Bulan)'
   END AS "Kategori TPS"
@@ -412,7 +413,7 @@ WHERE is_active = true
   AND current_stock > 0
   AND (hari_tanpa_pengeluaran IS NULL OR hari_tanpa_pengeluaran >= 180)
   [[AND {{almari}}]]
-ORDER BY COALESCE(hari_tanpa_pengeluaran, 99999) DESC, nilai_stok_rm DESC;`,
+ORDER BY (hari_tanpa_pengeluaran IS NULL) ASC, hari_tanpa_pengeluaran DESC NULLS LAST, nilai_stok_rm DESC;`,
       templateTags: {
         almari: makeFieldFilterTag('almari', 'Almari', fHealthAlmari, 'string/='),
       },

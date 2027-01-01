@@ -140,7 +140,7 @@ export default function AnnualClosingReport() {
 
     const [itemsRes, prevRes, currCloseRes, txRows] = await Promise.all([
       supabase
-        .from('items')
+        .from('v_items_officer')
         .select('id, item_code, name, unit, current_stock, unit_price, is_active')
         .order('item_code', { ascending: true }),
       supabase

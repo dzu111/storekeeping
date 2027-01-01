@@ -182,18 +182,6 @@ export default function AdminAnalyticsDashboard() {
       const parsed = data as AnalyticsBundle;
       setBundle(parsed);
       hasLoadedRef.current = true;
-
-      // Default to current MYT year if it has data, else latest available year
-      const years = Array.from(
-        new Set([
-          ...(parsed.monthly_flow ?? []).map((r) => Number(r.tahun)),
-          ...(parsed.top_items ?? []).map((r) => Number(r.tahun)),
-        ])
-      ).filter((y) => Number.isFinite(y) && y > 2000);
-      const mytYrNum = Number(getCurrentMytYearStr());
-      if (years.length > 0 && !years.includes(mytYrNum)) {
-        setTahunFilter(String(Math.max(...years)));
-      }
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error
@@ -216,13 +204,14 @@ export default function AdminAnalyticsDashboard() {
   }, [almariFilter, slowSearch, slowSort]);
 
   const availableYears = useMemo(() => {
-    if (!bundle) return [currentMytYearStr];
-    const set = new Set<number>();
-    bundle.monthly_flow.forEach((r) => set.add(Number(r.tahun)));
-    bundle.top_items.forEach((r) => set.add(Number(r.tahun)));
-    bundle.dept_consumption.forEach((r) => set.add(Number(r.tahun)));
-    if (set.size === 0) set.add(Number(currentMytYearStr));
+    const set = new Set<number>([Number(currentMytYearStr)]);
+    if (bundle) {
+      bundle.monthly_flow.forEach((r) => set.add(Number(r.tahun)));
+      bundle.top_items.forEach((r) => set.add(Number(r.tahun)));
+      bundle.dept_consumption.forEach((r) => set.add(Number(r.tahun)));
+    }
     return Array.from(set)
+      .filter((y) => Number.isFinite(y) && y > 2000)
       .sort((a, b) => b - a)
       .map(String);
   }, [bundle, currentMytYearStr]);
@@ -450,13 +439,19 @@ export default function AdminAnalyticsDashboard() {
       .sort((a, b) => {
         if (slowSort === 'baki') return b.current_stock - a.current_stock;
         if (slowSort === 'hari') {
-          const ha = a.hari_tanpa_pengeluaran ?? 99999;
-          const hb = b.hari_tanpa_pengeluaran ?? 99999;
+          const ha = a.hari_tanpa_pengeluaran ?? -1;
+          const hb = b.hari_tanpa_pengeluaran ?? -1;
           return hb - ha;
         }
         return Number(b.nilai_stok_rm || 0) - Number(a.nilai_stok_rm || 0);
       });
   }, [bundle, almariFilter, slowSearch, slowSort]);
+
+  const agedSlowCount = useMemo(
+    () => slowMovingRows.filter((r) => r.hari_tanpa_pengeluaran !== null).length,
+    [slowMovingRows]
+  );
+  const noIssueYetCount = slowMovingRows.length - agedSlowCount;
 
   const slowPageSize = 10;
   const slowTotalPages = Math.max(1, Math.ceil(slowMovingRows.length / slowPageSize));
@@ -1000,7 +995,11 @@ export default function AdminAnalyticsDashboard() {
               Stok Lambat Bergerak (&ge; 6 Bulan)
             </h4>
             <p className="text-[11px] text-slate-500">
-              {slowMovingRows.length} item aktif berbaki &gt; 0 tanpa pengeluaran sekurang-kurangnya 180 hari
+              {agedSlowCount === 0 && noIssueYetCount > 0
+                ? `${noIssueYetCount} item baki awal ${currentMytYearStr} belum mempunyai rekod pengeluaran lagi (0 item lambat bergerak >= 180 hari)`
+                : noIssueYetCount > 0
+                  ? `${agedSlowCount} item tanpa pengeluaran >= 180 hari • ${noIssueYetCount} item baki awal ${currentMytYearStr} belum mempunyai rekod pengeluaran lagi`
+                  : `${agedSlowCount} item aktif berbaki > 0 tanpa pengeluaran sekurang-kurangnya 180 hari`}
             </p>
           </div>
 
@@ -1062,11 +1061,15 @@ export default function AdminAnalyticsDashboard() {
                       {fmtDateShort(r.tarikh_keluar_terakhir)}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                      <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                        {r.hari_tanpa_pengeluaran === null
-                          ? 'Belum pernah keluar'
-                          : `${fmtInt(r.hari_tanpa_pengeluaran)} hari`}
-                      </span>
+                      {r.hari_tanpa_pengeluaran === null ? (
+                        <span className="inline-flex rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                          Tiada Pengeluaran {currentMytYearStr} Lagi
+                        </span>
+                      ) : (
+                        <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                          {`${fmtInt(r.hari_tanpa_pengeluaran)} hari`}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))

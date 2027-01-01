@@ -21,6 +21,8 @@ import {
   type StaffRequest,
 } from './_lib/staff';
 
+const DEFAULT_HOT_ITEM_CODES = ['T-17', 'A1-17', 'A1-18', 'A1-19', 'A1-1', 'A1-21', 'A1-2', 'A1-3'];
+
 type VerifyLine = {
   id: number;
   name: string;
@@ -119,14 +121,34 @@ export default function StaffHomePage() {
           (a, b) => topIds.indexOf(a.id) - topIds.indexOf(b.id)
         );
       }
-      if (fetchedHot.length === 0) {
+      if (fetchedHot.length < 8) {
+        const existingIds = new Set(fetchedHot.map((it) => it.id));
+        const { data: curatedData } = await supabase
+          .from('items')
+          .select('id, item_code, name, current_stock, unit, image_url')
+          .eq('is_active', true)
+          .gt('current_stock', 0)
+          .or(DEFAULT_HOT_ITEM_CODES.map((c) => `item_code.ilike.${c}`).join(','));
+        const curatedSorted = ((curatedData as CatalogItem[]) ?? [])
+          .filter((it) => !existingIds.has(it.id))
+          .sort(
+            (a, b) =>
+              DEFAULT_HOT_ITEM_CODES.indexOf(String(a.item_code || '').trim().toUpperCase()) -
+              DEFAULT_HOT_ITEM_CODES.indexOf(String(b.item_code || '').trim().toUpperCase())
+          );
+        fetchedHot = [...fetchedHot, ...curatedSorted].slice(0, 8);
+      }
+      if (fetchedHot.length < 8) {
+        const existingIds = new Set(fetchedHot.map((it) => it.id));
         const { data } = await supabase
           .from('items')
           .select('id, item_code, name, current_stock, unit, image_url')
           .eq('is_active', true)
+          .gt('current_stock', 0)
           .order('name', { ascending: true })
-          .limit(8);
-        fetchedHot = (data as CatalogItem[]) ?? [];
+          .limit(16);
+        const fallback = ((data as CatalogItem[]) ?? []).filter((it) => !existingIds.has(it.id));
+        fetchedHot = [...fetchedHot, ...fallback].slice(0, 8);
       }
       setHotItems(fetchedHot);
       setLoading(false);

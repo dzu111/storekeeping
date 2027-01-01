@@ -20,6 +20,8 @@ import { DEPARTMENTS } from './SignUpScreen';
 import ItemThumbnail from '../components/ItemThumbnail';
 import ItemImagePreviewModal from '../components/ItemImagePreviewModal';
 
+const DEFAULT_HOT_ITEM_CODES = ['T-17', 'A1-17', 'A1-18', 'A1-19', 'A1-1', 'A1-21', 'A1-2', 'A1-3'];
+
 const AVATARS = [
   { id: 'default', color: '#f3f4f6', icon: 'user', iconColor: '#9ca3af' },
   { id: 'av1', color: '#fee2e2', icon: 'smile', iconColor: '#ef4444' },
@@ -134,14 +136,34 @@ export default function HomeScreen({
           .in('id', topIds);
         fetchedHot = (data ?? []).sort((a: any, b: any) => topIds.indexOf(a.id) - topIds.indexOf(b.id));
       }
-      if (fetchedHot.length === 0) {
+      if (fetchedHot.length < 8) {
+        const existingIds = new Set(fetchedHot.map((it: any) => it.id));
+        const { data: curatedData } = await supabase
+          .from('items')
+          .select('id, item_code, name, current_stock, unit, image_url')
+          .eq('is_active', true)
+          .gt('current_stock', 0)
+          .or(DEFAULT_HOT_ITEM_CODES.map((c) => `item_code.ilike.${c}`).join(','));
+        const curatedSorted = (curatedData ?? [])
+          .filter((it: any) => !existingIds.has(it.id))
+          .sort(
+            (a: any, b: any) =>
+              DEFAULT_HOT_ITEM_CODES.indexOf(String(a.item_code || '').trim().toUpperCase()) -
+              DEFAULT_HOT_ITEM_CODES.indexOf(String(b.item_code || '').trim().toUpperCase())
+          );
+        fetchedHot = [...fetchedHot, ...curatedSorted].slice(0, 8);
+      }
+      if (fetchedHot.length < 8) {
+        const existingIds = new Set(fetchedHot.map((it: any) => it.id));
         const { data } = await supabase
           .from('items')
           .select('id, item_code, name, current_stock, unit, image_url')
           .eq('is_active', true)
+          .gt('current_stock', 0)
           .order('name', { ascending: true })
-          .limit(8);
-        fetchedHot = data ?? [];
+          .limit(16);
+        const fallback = (data ?? []).filter((it: any) => !existingIds.has(it.id));
+        fetchedHot = [...fetchedHot, ...fallback].slice(0, 8);
       }
       setHotItems(fetchedHot);
 

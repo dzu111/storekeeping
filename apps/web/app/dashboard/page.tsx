@@ -337,7 +337,7 @@ export default function SinglePageDashboard() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Permohonan Filter, Search & Accordion States
-  const [reqYearFilter, setReqYearFilter] = useState<string>('ALL');
+  const [reqYearFilter, setReqYearFilter] = useState<string>(() => String(getCurrentMytYear()));
   const [reqSearch, setReqSearch] = useState('');
   const [openGroups, setOpenGroups] = useState<{
     pending: boolean;
